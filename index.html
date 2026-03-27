@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Senior Node.js Developer &mdash; Interview Prep</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <div class="progress-bar-wrap">
+    <div class="progress-bar" id="prog"></div>
+  </div>
+
+  <div class="container">
+
+    <header>
+      <div class="badge">Interview Prep Kit</div>
+      <h1>Senior <span>Node.js</span><br>Developer</h1>
+      <p class="subtitle">// 200+ questions &amp; answers &middot; Q&amp;A accordion</p>
+    </header>
+
+    <div class="stats">
+      <div class="stat"><strong id="totalQ">&mdash;</strong> Questions</div>
+      <div class="stat"><strong id="openQ">0</strong> Expanded</div>
+      <div class="stat"><strong id="catCount">&mdash;</strong> Categories</div>
+    </div>
+
+    <div class="controls">
+      <div class="search-wrap">
+        <input type="text" id="search" placeholder="Search questions..." autocomplete="off">
+      </div>
+      <button class="btn" id="btn-expand">Expand All</button>
+      <button class="btn" id="btn-collapse">Collapse All</button>
+    </div>
+
+    <div id="root">
+      <div id="loading">Loading questions&hellip;</div>
+      <div id="error-msg"></div>
+    </div>
+
+    <footer>
+      Built for <span>interview success</span> &middot; Node.js &middot; Senior Level
+    </footer>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
