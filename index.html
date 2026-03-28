@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Senior Node.js Developer &mdash; Interview Prep</title>
+  <title>Interview Prep Kit</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet">
@@ -15,37 +15,68 @@
     <div class="progress-bar" id="prog"></div>
   </div>
 
-  <div class="container">
+  <div class="app-layout">
 
-    <header>
-      <div class="badge">Interview Prep Kit</div>
-      <h1>Senior <span>Node.js</span><br>Developer</h1>
-      <p class="subtitle">// 200+ questions &amp; answers &middot; Q&amp;A accordion</p>
-    </header>
-
-    <div class="stats">
-      <div class="stat"><strong id="totalQ">&mdash;</strong> Questions</div>
-      <div class="stat"><strong id="openQ">0</strong> Expanded</div>
-      <div class="stat"><strong id="catCount">&mdash;</strong> Categories</div>
-    </div>
-
-    <div class="controls">
-      <div class="search-wrap">
-        <input type="text" id="search" placeholder="Search questions..." autocomplete="off">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="sidebar-logo">
+          <span class="sidebar-logo-icon">⬡</span>
+          <span class="sidebar-logo-text">Interview Kit</span>
+        </div>
+        <button class="sidebar-toggle" id="sidebar-toggle" title="Collapse sidebar">&#9664;</button>
       </div>
-      <button class="btn" id="btn-expand">Expand All</button>
-      <button class="btn" id="btn-collapse">Collapse All</button>
-    </div>
 
-    <div id="root">
-      <div id="loading">Loading questions&hellip;</div>
-      <div id="error-msg"></div>
-    </div>
+      <nav class="sidebar-nav">
+        <div class="nav-section-label">Topics</div>
+        <div id="nav-topics"></div>
+      </nav>
 
-    <footer>
-      Built for <span>interview success</span> &middot; Node.js &middot; Senior Level
-    </footer>
+      <div class="sidebar-footer">
+        <div class="sf-row"><span class="sf-val" id="totalQ">—</span><span class="sf-key"> questions</span></div>
+        <div class="sf-row"><span class="sf-val" id="catCount">—</span><span class="sf-key"> sections</span></div>
+      </div>
+    </aside>
 
+    <!-- Mobile overlay -->
+    <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+    <!-- Main content -->
+    <main class="main-content">
+
+      <div class="mobile-topbar">
+        <button class="mobile-menu-btn" id="mobile-menu-btn">&#9776;</button>
+        <span class="mobile-title">Interview Kit</span>
+      </div>
+
+      <div class="content-inner">
+
+        <header class="page-header">
+          <div class="badge">Interview Prep Kit</div>
+          <h1><span id="topic-title">Loading…</span></h1>
+          <p class="subtitle" id="topic-subtitle">// Senior Developer &middot; Q&amp;A accordion</p>
+        </header>
+
+        <div class="controls">
+          <div class="search-wrap">
+            <input type="text" id="search" placeholder="Search questions…" autocomplete="off">
+          </div>
+          <button class="btn" id="btn-expand">Expand All</button>
+          <button class="btn" id="btn-collapse">Collapse All</button>
+          <div class="open-stat"><strong id="openQ">0</strong>&nbsp;open</div>
+          <div class="read-stat"><strong id="readQ">0</strong>&nbsp;read</div>
+        </div>
+
+        <div id="loading">Loading questions&hellip;</div>
+        <div id="error-msg"></div>
+        <div id="root"></div>
+
+        <footer>
+          Built for <span>interview success</span>
+        </footer>
+
+      </div>
+    </main>
   </div>
 
   <script src="app.js"></script>

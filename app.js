@@ -1,656 +1,316 @@
-/* ─────────────────────────────────────────────────────
-   app.js — Node.js Interview Prep
-   Questions are embedded inline so the file works when
-   opened directly from the filesystem (file:// protocol).
-   No web server required — just open index.html!
-───────────────────────────────────────────────────── */
 (function () {
   'use strict';
 
-  /* ── Embedded question database (sourced from questions.json) ── */
-  var QA = [
-  {
-    "cat": "1. Core Node.js Architecture",
-    "items": [
-      {
-        "q": "What is the Node.js event loop and how does it work?",
-        "a": "<p>The event loop is the core mechanism that enables Node.js to perform non-blocking I/O despite running on a single JavaScript thread. It continuously picks up callbacks from multiple internal queues and executes them.</p><h4>Phases (executed in order each iteration):</h4><ul><li><strong>timers</strong> — executes <code>setTimeout</code> and <code>setInterval</code> callbacks whose threshold has elapsed</li><li><strong>pending callbacks</strong> — executes I/O callbacks deferred to the next loop iteration (e.g. TCP errors)</li><li><strong>idle / prepare</strong> — internal libuv use only</li><li><strong>poll</strong> — retrieves new I/O events; if none, blocks here waiting up to a calculated timeout</li><li><strong>check</strong> — executes <code>setImmediate</code> callbacks</li><li><strong>close callbacks</strong> — e.g. <code>socket.on('close', cb)</code></li></ul><p>Between <em>every</em> phase transition, Node.js drains two microtask queues in order: <code>process.nextTick</code> callbacks first, then resolved Promise callbacks.</p><pre>// Execution order demo\nsetTimeout(() =&gt; console.log('4 setTimeout'), 0);\nsetImmediate(() =&gt; console.log('3 setImmediate'));\nPromise.resolve().then(() =&gt; console.log('2 Promise'));\nprocess.nextTick(() =&gt; console.log('1 nextTick'));\nconsole.log('0 sync');\n// Output: 0 → 1 → 2 → 3 → 4</pre>"
-      },
-      {
-        "q": "What is libuv and what role does it play?",
-        "a": "<p><strong>libuv</strong> is the cross-platform C library that provides Node.js with its event loop, async I/O, and OS-level abstractions. Without libuv, Node.js would be single-threaded in every sense — no async I/O at all.</p><h4>What libuv provides:</h4><ul><li><strong>Event loop implementation</strong> — all six phases described above</li><li><strong>Thread pool</strong> (default: 4 threads, max 1024) — used for operations the OS cannot make truly async: <code>fs.*</code>, <code>crypto</code>, <code>dns.lookup</code>, <code>zlib</code></li><li><strong>OS async primitives</strong> — wraps <code>epoll</code> (Linux), <code>kqueue</code> (macOS/BSDs), <code>IOCP</code> (Windows) for sockets and pipes</li><li><strong>Timers, signals, child processes, TTY</strong></li></ul><pre>// Increase thread pool for heavy crypto/fs workloads\n// Set BEFORE the process starts (e.g. in shell or Dockerfile)\nUV_THREADPOOL_SIZE=16 node server.js</pre><p>Understanding libuv explains why CPU-bound work blocks the event loop (it runs on the JS thread) but disk reads do not (they're offloaded to the thread pool).</p>"
-      },
-      {
-        "q": "What is the difference between process.nextTick(), setImmediate(), and setTimeout()?",
-        "a": "<p>All three schedule deferred execution, but at very different priority levels in the event loop.</p><table><tr><th>API</th><th>Queue</th><th>Fires when</th></tr><tr><td><code>process.nextTick(cb)</code></td><td>nextTick queue</td><td>Before the event loop moves to the next phase — highest priority</td></tr><tr><td><code>Promise.resolve().then(cb)</code></td><td>microtask queue</td><td>After nextTick queue is drained, before next phase</td></tr><tr><td><code>setImmediate(cb)</code></td><td>check phase</td><td>After the poll phase completes in the current iteration</td></tr><tr><td><code>setTimeout(cb, 0)</code></td><td>timers phase</td><td>Next timers phase; actual minimum delay is ~1ms (OS dependent)</td></tr></table><pre>// Full priority demonstration\nsetTimeout(() =&gt; console.log('5 setTimeout'), 0);\nsetImmediate(() =&gt; console.log('4 setImmediate'));\nPromise.resolve().then(() =&gt; console.log('3 Promise'));\nprocess.nextTick(() =&gt; console.log('2 nextTick (second)'));\nprocess.nextTick(() =&gt; console.log('1 nextTick (first)'));\nconsole.log('0 synchronous');\n// Output: 0 → 1 → 2 → 3 → 4 → 5</pre><p><strong>Practical rule:</strong> Use <code>nextTick</code> to defer work but stay before any I/O. Use <code>setImmediate</code> inside I/O callbacks when you want to run after the current poll cycle. Avoid recursing with <code>nextTick</code> — it can starve I/O.</p>"
-      },
-      {
-        "q": "How does Node.js handle concurrency if it is single-threaded?",
-        "a": "<p>Node.js uses a <strong>non-blocking, event-driven</strong> model. While only one piece of JavaScript runs at a time, I/O operations are delegated to the OS or libuv's thread pool and a callback is registered. The event loop picks up callbacks when the work is done — giving the illusion of parallelism for I/O-bound workloads.</p><h4>For CPU-bound work, Node.js provides true parallelism via:</h4><ul><li><strong>Worker Threads</strong> — run JS in separate OS threads sharing the same process memory; communicate via <code>postMessage</code> or <code>SharedArrayBuffer</code></li><li><strong>child_process.fork()</strong> — spawns an entirely new Node.js process with its own V8 heap; communicates via IPC</li><li><strong>Cluster module</strong> — forks N worker processes (typically one per CPU core) all listening on the same port; the primary distributes connections</li></ul><pre>// How async I/O works conceptually\nconst fs = require('fs');\n// This call returns immediately — libuv registers the I/O\nfs.readFile('big.txt', (err, data) =&gt; {\n  // This callback runs when the OS finishes reading\n  console.log('done, length:', data.length);\n});\nconsole.log('this prints BEFORE the file is read');</pre>"
-      },
-      {
-        "q": "What are Worker Threads and when should you use them?",
-        "a": "<p>The <code>worker_threads</code> module (stable since Node 12) allows running JavaScript in parallel OS threads within the same process. Unlike <code>child_process</code>, workers share memory through <code>SharedArrayBuffer</code> and <code>Atomics</code>.</p><h4>Use Worker Threads when:</h4><ul><li>You have CPU-intensive tasks: JSON parsing of large payloads, image/video processing, ML inference, cryptography, compression</li><li>You need to avoid blocking the event loop for more than a few milliseconds</li><li>Shared memory communication is more efficient than IPC serialization</li></ul><pre>// worker.js\nconst { workerData, parentPort } = require('worker_threads');\nconst result = fibonacci(workerData.n); // heavy computation\nparentPort.postMessage({ result });\n\n// main.js\nconst { Worker } = require('worker_threads');\nfunction runFibInWorker(n) {\n  return new Promise((resolve, reject) =&gt; {\n    const w = new Worker('./worker.js', { workerData: { n } });\n    w.on('message', resolve);\n    w.on('error', reject);\n    w.on('exit', code =&gt; {\n      if (code !== 0) reject(new Error('Worker exited with code ' + code));\n    });\n  });\n}\nconst { result } = await runFibInWorker(45);</pre><p><strong>Tip:</strong> Creating workers has overhead (~30ms). For repeated tasks, use a worker pool (e.g. <code>piscina</code> library) instead of spawning a new worker per task.</p>"
-      },
-      {
-        "q": "Explain CommonJS vs ES Modules in Node.js.",
-        "a": "<p>Node.js supports two module systems. Understanding the differences is essential for modern Node.js development.</p><h4>CommonJS (CJS) — default</h4><ul><li>Uses <code>require()</code> / <code>module.exports</code></li><li>Synchronous — the entire module is evaluated before <code>require()</code> returns</li><li>Dynamic — you can <code>require()</code> inside conditionals or loops</li><li><code>__dirname</code> and <code>__filename</code> are available</li></ul><h4>ES Modules (ESM) — modern standard</h4><ul><li>Uses <code>import</code> / <code>export</code> — statically analyzed at parse time</li><li>Asynchronous loading — enables top-level <code>await</code></li><li>Enables tree-shaking by bundlers</li><li>Enable via <code>.mjs</code> extension OR <code>\"type\": \"module\"</code> in package.json</li></ul><pre>// CJS\nconst path = require('path');\nmodule.exports = { greet: (n) =&gt; 'Hello ' + n };\n\n// ESM\nimport path from 'path';\nexport const greet = (n) =&gt; 'Hello ' + n;\n\n// ESM — top-level await (no wrapper function needed!)\nconst config = await fetch('/api/config').then(r =&gt; r.json());\n\n// __dirname equivalent in ESM\nimport { fileURLToPath } from 'url';\nimport { dirname } from 'path';\nconst __dirname = dirname(fileURLToPath(import.meta.url));</pre><p>CJS can <code>require</code> CJS only. ESM can <code>import</code> CJS (as default export). CJS can load ESM only via dynamic <code>import()</code>.</p>"
-      },
-      {
-        "q": "How does V8 optimize JavaScript and what should you avoid?",
-        "a": "<p>V8 uses a multi-tier compilation pipeline to turn JavaScript into native machine code.</p><h4>Compilation pipeline:</h4><ul><li><strong>Parser</strong> — builds AST from source</li><li><strong>Ignition (interpreter)</strong> — compiles AST to bytecode; executes immediately; fast startup</li><li><strong>TurboFan (JIT)</strong> — recompiles hot bytecode paths to optimized machine code based on observed type feedback</li></ul><h4>How TurboFan optimizes:</h4><ul><li><strong>Hidden classes (Shapes)</strong> — V8 assigns an internal class to every object based on the order properties are added. Objects with the same shape share a hidden class, enabling fast property access.</li><li><strong>Inline caches (ICs)</strong> — cache the hidden class at each call site; if the type changes, the IC must be invalidated (deoptimization)</li><li><strong>Escape analysis</strong> — allocates short-lived objects on the stack instead of the heap</li></ul><pre>// GOOD — consistent object shape\nfunction Point(x, y) { this.x = x; this.y = y; }\nconst a = new Point(1, 2); // shape: {x, y}\nconst b = new Point(3, 4); // same shape — fast!\n\n// BAD — shape changes after creation (deoptimizes)\nconst obj = { x: 1 };\nobj.y = 2; // new shape created — slower\ndelete obj.x; // yet another shape\n\n// BAD — mixing types in arrays (polymorphic)\nconst arr = [1, 2, 'three']; // V8 can't use fast SMI array</pre><h4>Other things to avoid:</h4><ul><li><code>arguments</code> object (use rest params instead)</li><li><code>eval()</code> and <code>with</code> — prevent static analysis</li><li>Functions with try/catch around hot code (historically de-optimized; better in modern V8 but still worth knowing)</li></ul>"
-      },
-      {
-        "q": "How does garbage collection work in Node.js?",
-        "a": "<p>Node.js relies on V8's <strong>generational garbage collector</strong>, which is based on the empirical observation that most objects die young.</p><h4>Two memory spaces:</h4><ul><li><strong>New Space (Young Generation)</strong> — small (1–8 MB); collected with <em>Scavenge</em> (a semi-space copying algorithm); very fast because it only touches live objects; typically runs every few ms</li><li><strong>Old Space (Old Generation)</strong> — larger; objects that survive two Scavenge cycles are promoted here; collected with <em>Mark-Sweep</em> and <em>Mark-Compact</em>; slower; runs less often</li></ul><h4>GC phases:</h4><ul><li><strong>Mark</strong> — traces all reachable objects from roots (global, stack, registers)</li><li><strong>Sweep</strong> — reclaims memory of unreachable objects</li><li><strong>Compact</strong> — optionally moves live objects to reduce fragmentation</li></ul><pre>// Inspect heap in real time\nconst v8 = require('v8');\nconst stats = v8.getHeapStatistics();\nconsole.log('used:', Math.round(stats.used_heap_size / 1024 / 1024) + 'MB');\nconsole.log('total:', Math.round(stats.total_heap_size / 1024 / 1024) + 'MB');\n\n// Monitor GC events\nconst { PerformanceObserver } = require('perf_hooks');\nconst obs = new PerformanceObserver(list =&gt; {\n  list.getEntries().forEach(e =&gt; console.log('GC', e.detail.kind, e.duration + 'ms'));\n});\nobs.observe({ entryTypes: ['gc'] });</pre><p><strong>Key flags:</strong></p><ul><li><code>--max-old-space-size=4096</code> — set old gen heap limit in MB (default ~1.5GB on 64-bit)</li><li><code>--expose-gc</code> — exposes <code>global.gc()</code> for manual triggering (testing only)</li></ul>"
-      },
-      {
-        "q": "What is the Cluster module and how does it scale Node.js?",
-        "a": "<p>The <code>cluster</code> module allows you to create multiple child processes (workers) that all share the same server port, taking advantage of multi-core CPUs. The primary process distributes incoming connections to workers.</p><pre>const cluster = require('cluster');\nconst os = require('os');\nconst numCPUs = os.cpus().length;\n\nif (cluster.isPrimary) {\n  console.log('Primary PID:', process.pid);\n  // Fork one worker per CPU core\n  for (let i = 0; i &lt; numCPUs; i++) cluster.fork();\n\n  cluster.on('exit', (worker, code, signal) =&gt; {\n    console.log('Worker', worker.process.pid, 'died — restarting');\n    cluster.fork(); // auto-restart crashed workers\n  });\n} else {\n  // Each worker runs the Express app independently\n  const app = require('./app');\n  app.listen(3000, () =&gt;\n    console.log('Worker', process.pid, 'listening'));\n}</pre><h4>Load balancing strategies:</h4><ul><li><strong>Round-robin</strong> (default on Linux/macOS) — primary distributes connections evenly</li><li><strong>OS-level</strong> (Windows) — OS decides which worker gets each connection</li></ul><p><strong>In practice</strong>, use <strong>PM2</strong> which wraps cluster with a daemon, zero-downtime reloads, log management, and monitoring: <code>pm2 start app.js -i max</code></p>"
-      },
-      {
-        "q": "How does Node.js module resolution work (require() algorithm)?",
-        "a": "<p>When you call <code>require('X')</code>, Node.js follows a strict resolution algorithm:</p><ol><li><strong>Core modules</strong> — if <code>X</code> is <code>'fs'</code>, <code>'http'</code>, etc., return immediately. Core modules always win.</li><li><strong>Relative/absolute path</strong> — if <code>X</code> starts with <code>./</code>, <code>../</code>, or <code>/</code>:<ul><li>Try <code>X</code> exactly, then <code>X.js</code>, <code>X.json</code>, <code>X.node</code></li><li>Try <code>X/index.js</code>, <code>X/index.json</code>, <code>X/index.node</code></li><li>Check <code>X/package.json</code> for <code>\"main\"</code> field</li></ul></li><li><strong>node_modules</strong> — walk up the directory tree from the calling file, looking in each <code>node_modules/</code> folder</li></ol><pre>// require.resolve() shows where Node would find the module\nconsole.log(require.resolve('express'));\n// /project/node_modules/express/index.js\n\n// Inspect the module cache\nconsole.log(Object.keys(require.cache).length, 'modules loaded');\n\n// Bust the cache for hot-reload (dev only!)\ndelete require.cache[require.resolve('./config')];\nconst freshConfig = require('./config');</pre><p>The module cache (<code>require.cache</code>) means a module's code runs only once — subsequent <code>require()</code> calls return the cached <code>exports</code> object. This is how singletons (DB connections, config) work in Node.js.</p>"
-      }
-    ]
-  },
-  {
-    "cat": "2. Asynchronous Patterns",
-    "items": [
-      {
-        "q": "What are Promises and how do they work internally?",
-        "a": "<p>A Promise is an object representing the eventual completion or failure of an async operation. Internally it is a state machine with three states: <strong>pending</strong>, <strong>fulfilled</strong>, or <strong>rejected</strong>. Once settled, the state never changes.</p><pre>// Creating a Promise\nconst p = new Promise((resolve, reject) =&gt; {\n  setTimeout(() =&gt; resolve('done'), 1000);\n});\n\n// Consuming\np.then(value =&gt; console.log(value))  // 'done'\n .catch(err  =&gt; console.error(err))\n .finally(()  =&gt; console.log('cleanup'));\n\n// Promisifying a callback-based function\nfunction readFilePromise(path) {\n  return new Promise((resolve, reject) =&gt; {\n    require('fs').readFile(path, 'utf8', (err, data) =&gt; {\n      if (err) reject(err);\n      else resolve(data);\n    });\n  });\n}</pre><h4>Promise combinators:</h4><ul><li><code>Promise.all([p1, p2])</code> — resolves when ALL fulfill; rejects immediately on first rejection. Use for parallel independent tasks.</li><li><code>Promise.allSettled([p1, p2])</code> — waits for ALL to settle regardless; returns array of <code>{status, value/reason}</code>. Use when you need all results.</li><li><code>Promise.race([p1, p2])</code> — resolves/rejects with whichever settles first. Use for timeouts: <code>Promise.race([fetch(url), timeout(5000)])</code></li><li><code>Promise.any([p1, p2])</code> — resolves with first fulfilled; rejects only if ALL reject (AggregateError). Use for fastest-wins scenarios.</li></ul>"
-      },
-      {
-        "q": "How does async/await work under the hood?",
-        "a": "<p><code>async/await</code> is syntactic sugar over Promises and generators. The <code>async</code> keyword makes a function always return a Promise. <code>await</code> pauses execution of that function (not the event loop!) and resumes when the awaited Promise settles.</p><pre>// These two are equivalent:\nasync function fetchUser(id) {\n  const res = await fetch('/users/' + id);\n  const user = await res.json();\n  return user; // automatically wrapped in Promise.resolve()\n}\n\nfunction fetchUser(id) {\n  return fetch('/users/' + id)\n    .then(res =&gt; res.json())\n    .then(user =&gt; user);\n}\n\n// Parallel execution — don't await sequentially for independent tasks!\n// SLOW: sequential (waits for each before starting next)\nconst user  = await getUser(id);    // 200ms\nconst posts = await getPosts(id);   // 200ms — total 400ms\n\n// FAST: parallel\nconst [user, posts] = await Promise.all([\n  getUser(id),   // }\n  getPosts(id)   // } both start at the same time — total ~200ms\n]);\n\n// Error handling\ntry {\n  const data = await riskyOperation();\n} catch (err) {\n  if (err instanceof NetworkError) retry();\n  else throw err; // re-throw unknown errors\n}</pre>"
-      },
-      {
-        "q": "What is callback hell and how do you avoid it?",
-        "a": "<p>Callback hell (also called the Pyramid of Doom) occurs when callbacks are deeply nested, making code hard to read, test, and maintain. Error handling becomes especially painful.</p><pre>// Callback hell — hard to follow, error handling duplicated\nfs.readFile('config.json', (err, config) =&gt; {\n  if (err) return handleError(err);\n  db.connect(JSON.parse(config), (err, conn) =&gt; {\n    if (err) return handleError(err);\n    conn.query('SELECT * FROM users', (err, users) =&gt; {\n      if (err) return handleError(err);\n      users.forEach(u =&gt; {\n        sendEmail(u.email, (err) =&gt; {\n          if (err) return handleError(err);\n          console.log('sent to', u.email);\n        });\n      });\n    });\n  });\n});\n\n// Clean async/await version\nasync function run() {\n  const config = JSON.parse(await fs.promises.readFile('config.json'));\n  const conn   = await db.connect(config);\n  const users  = await conn.query('SELECT * FROM users');\n  await Promise.all(users.map(u =&gt; sendEmail(u.email)));\n  console.log('all emails sent');\n}\nrun().catch(handleError);</pre>"
-      },
-      {
-        "q": "What is util.promisify() and when do you use it?",
-        "a": "<p><code>util.promisify(fn)</code> converts a Node.js-style callback function <code>(err, value) =&gt; void</code> into a function that returns a Promise. This is the standard way to bridge legacy APIs with modern async/await code.</p><pre>const { promisify } = require('util');\nconst fs = require('fs');\n\n// Convert callback-based to Promise-based\nconst readFile  = promisify(fs.readFile);\nconst writeFile = promisify(fs.writeFile);\nconst exec      = promisify(require('child_process').exec);\n\n// Now use with async/await\nconst content = await readFile('data.txt', 'utf8');\nconst { stdout } = await exec('git log --oneline -5');\n\n// Many Node.js APIs now have a .promises namespace — prefer that\nconst content2 = await fs.promises.readFile('data.txt', 'utf8');\nconst { open, readdir } = require('fs').promises;\n\n// Custom promisify for non-standard callbacks\nfunction customAsync(cb) { cb(null, 'a', 'b'); } // two values\ncustomAsync[util.promisify.custom] = () =&gt; Promise.resolve(['a','b']);\nconst result = await promisify(customAsync)(); // ['a', 'b']</pre>"
-      },
-      {
-        "q": "How do you limit concurrency for many async operations?",
-        "a": "<p>Running hundreds of Promises simultaneously can overwhelm databases, exhaust file descriptors, or trigger rate limits. You need a concurrency limiter.</p><pre>// Option 1: p-limit (most common)\nconst pLimit = require('p-limit');\nconst limit = pLimit(5); // max 5 concurrent\n\nconst urls = Array.from({ length: 100 }, (_, i) =&gt; '/api/item/' + i);\nconst results = await Promise.all(\n  urls.map(url =&gt; limit(() =&gt; fetch(url).then(r =&gt; r.json())))\n);\n\n// Option 2: Manual chunking (no library)\nasync function processInBatches(items, batchSize, fn) {\n  const results = [];\n  for (let i = 0; i &lt; items.length; i += batchSize) {\n    const batch = items.slice(i, i + batchSize);\n    const batchResults = await Promise.all(batch.map(fn));\n    results.push(...batchResults);\n  }\n  return results;\n}\nawait processInBatches(users, 10, sendEmail);\n\n// Option 3: p-queue for priority and pause/resume\nconst { default: PQueue } = await import('p-queue');\nconst queue = new PQueue({ concurrency: 3, interval: 1000, intervalCap: 10 });\nqueue.add(() =&gt; highPriorityTask(), { priority: 10 });\nqueue.add(() =&gt; normalTask());</pre>"
-      },
-      {
-        "q": "What are async iterators and async generators?",
-        "a": "<p>Async iterators allow you to loop over data that arrives asynchronously — like paginated APIs, database cursors, or message queues — using <code>for await...of</code> syntax.</p><pre>// Async generator: yields values asynchronously\nasync function* paginateAPI(baseUrl) {\n  let page = 1;\n  while (true) {\n    const res = await fetch(baseUrl + '?page=' + page + '&amp;limit=100');\n    const { data, hasNextPage } = await res.json();\n    yield* data; // yield each item individually\n    if (!hasNextPage) break;\n    page++;\n  }\n}\n\n// Consumer — memory-efficient, processes one item at a time\nfor await (const user of paginateAPI('https://api.example.com/users')) {\n  await processUser(user);\n  // Only one page in memory at a time, even with millions of records\n}\n\n// Node.js Readable streams are async iterables\nconst { createReadStream } = require('fs');\nconst stream = createReadStream('huge-file.csv');\nfor await (const chunk of stream) {\n  process(chunk); // handle each chunk as it arrives\n}\n\n// Real-world: consuming a Kafka topic\nfor await (const message of consumer) {\n  await handleMessage(message);\n  await consumer.commitOffsets();\n}</pre>"
-      },
-      {
-        "q": "How do you handle errors in async/await comprehensively?",
-        "a": "<p>Error handling with async/await requires discipline. Unhandled rejections crash Node.js 15+ with a non-zero exit code.</p><pre>// Pattern 1: try/catch with specific error types\nasync function createOrder(data) {\n  try {\n    const user = await db.findUser(data.userId);\n    const order = await db.createOrder({ ...data, user });\n    await emailService.sendConfirmation(order);\n    return order;\n  } catch (err) {\n    if (err instanceof ValidationError) {\n      throw new HttpError(400, err.message);\n    } else if (err instanceof DatabaseError) {\n      logger.error({ err }, 'DB error creating order');\n      throw new HttpError(503, 'Service temporarily unavailable');\n    }\n    throw err; // unknown — re-throw\n  }\n}\n\n// Pattern 2: Result tuple (Go-style, avoids nested try/catch)\nconst to = p =&gt; p.then(v =&gt; [null, v]).catch(e =&gt; [e, null]);\nconst [err, user] = await to(db.findUser(id));\nif (err) return res.status(404).json({ error: 'User not found' });\n\n// Pattern 3: Global safety net — always have this\nprocess.on('unhandledRejection', (reason, promise) =&gt; {\n  logger.fatal({ reason }, 'Unhandled rejection — shutting down');\n  process.exit(1);\n});\nprocess.on('uncaughtException', err =&gt; {\n  logger.fatal({ err }, 'Uncaught exception — shutting down');\n  process.exit(1);\n});</pre>"
-      },
-      {
-        "q": "What is the EventEmitter pattern and how do you use it?",
-        "a": "<p>EventEmitter is Node.js's built-in pub/sub mechanism for in-process event-driven communication. It is the foundation for streams, HTTP servers, and many core APIs.</p><pre>const EventEmitter = require('events');\n\nclass OrderService extends EventEmitter {\n  async createOrder(data) {\n    const order = await db.save(data);\n    // Emit event — decouples order creation from side effects\n    this.emit('order:created', order);\n    return order;\n  }\n}\n\nconst service = new OrderService();\n\n// Listeners can be added anywhere\nservice.on('order:created', async (order) =&gt; {\n  await emailService.sendConfirmation(order); // side effect 1\n});\nservice.on('order:created', async (order) =&gt; {\n  await analyticsService.track('purchase', order); // side effect 2\n});\n// order:once fires only once then auto-removes\nservice.once('order:created', () =&gt; console.log('first order!'));\n\n// Memory leak prevention\nservice.setMaxListeners(20); // default is 10, warns above it\nconst handler = () =&gt; console.log('done');\nservice.on('done', handler);\nservice.off('done', handler); // remove specific listener\nservice.removeAllListeners('done'); // remove all\n\n// Convert event to Promise (Node 12+)\nconst { once } = require('events');\nconst [data] = await once(emitter, 'data');</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "3. Streams & Buffers",
-    "items": [
-      {
-        "q": "What are Node.js Streams and what are the four types?",
-        "a": "<p>Streams allow processing data piece-by-piece (chunks) instead of loading everything into memory. They are fundamental to building scalable Node.js apps.</p><h4>Four types:</h4><ul><li><strong>Readable</strong> — source of data. Examples: <code>fs.createReadStream</code>, incoming HTTP request body, <code>process.stdin</code></li><li><strong>Writable</strong> — destination for data. Examples: <code>fs.createWriteStream</code>, outgoing HTTP response, <code>process.stdout</code></li><li><strong>Duplex</strong> — both readable and writable simultaneously. Examples: TCP socket, <code>net.Socket</code></li><li><strong>Transform</strong> — Duplex that modifies data as it passes through. Examples: <code>zlib.createGzip()</code>, encryption ciphers, CSV parsers</li></ul><pre>const fs   = require('fs');\nconst zlib = require('zlib');\nconst { pipeline } = require('stream/promises');\n\n// Compress a 10GB file using only ~64KB of RAM\nawait pipeline(\n  fs.createReadStream('huge.csv'),       // Readable\n  zlib.createGzip(),                     // Transform\n  fs.createWriteStream('huge.csv.gz')   // Writable\n);\nconsole.log('Done — used minimal memory');\n\n// Reading a stream with async iteration\nconst stream = fs.createReadStream('data.txt', { encoding: 'utf8' });\nfor await (const chunk of stream) {\n  process(chunk);\n}</pre>"
-      },
-      {
-        "q": "What is backpressure and how does Node.js handle it?",
-        "a": "<p>Backpressure occurs when a fast Readable produces data faster than a slow Writable can consume it. Without handling this, buffers grow unboundedly, causing memory exhaustion.</p><pre>// The problem: no backpressure handling\nconst readable = getFastReadable();\nconst writable = getSlowWritable();\nreadable.on('data', chunk =&gt; {\n  writable.write(chunk); // writable.write() returns false when buffer is full\n  // We IGNORE the return value — memory grows unchecked!\n});\n\n// Manual backpressure handling\nreadable.on('data', chunk =&gt; {\n  const canContinue = writable.write(chunk);\n  if (!canContinue) {\n    readable.pause(); // stop receiving data\n    writable.once('drain', () =&gt; readable.resume()); // resume when buffer empties\n  }\n});\n\n// Automatic: pipe() handles backpressure for you\nreadable.pipe(writable);\n\n// Best practice: stream.pipeline() — auto backpressure + error cleanup\nconst { pipeline } = require('stream/promises');\ntry {\n  await pipeline(readable, transform, writable);\n} catch (err) {\n  // All streams are destroyed on error — no leaks!\n  console.error('Pipeline failed:', err);\n}</pre>"
-      },
-      {
-        "q": "How do you create a custom Transform stream?",
-        "a": "<p>Custom Transform streams are powerful for building reusable data processing pipelines — CSV parsing, encryption, line splitting, protocol framing, etc.</p><pre>const { Transform } = require('stream');\n\n// Transform that converts CSV rows to JSON objects\nclass CSVToJSON extends Transform {\n  constructor(options = {}) {\n    super({ ...options, objectMode: true });\n    this._headers = null;\n    this._buffer  = '';\n  }\n\n  _transform(chunk, encoding, callback) {\n    this._buffer += chunk.toString();\n    const lines = this._buffer.split('\\n');\n    this._buffer = lines.pop(); // keep incomplete last line\n\n    for (const line of lines) {\n      if (!line.trim()) continue;\n      const values = line.split(',');\n      if (!this._headers) {\n        this._headers = values;\n      } else {\n        const obj = {};\n        this._headers.forEach((h, i) =&gt; obj[h] = values[i]);\n        this.push(obj); // push object downstream\n      }\n    }\n    callback();\n  }\n\n  _flush(callback) {\n    // Process any remaining buffered data\n    if (this._buffer.trim()) {\n      const values = this._buffer.split(',');\n      const obj = {};\n      this._headers.forEach((h, i) =&gt; obj[h] = values[i]);\n      this.push(obj);\n    }\n    callback();\n  }\n}\n\n// Usage\nawait pipeline(\n  fs.createReadStream('users.csv'),\n  new CSVToJSON(),\n  new Transform({\n    objectMode: true,\n    transform(user, _, cb) { this.push(JSON.stringify(user) + '\\n'); cb(); }\n  }),\n  fs.createWriteStream('users.jsonl')\n);</pre>"
-      },
-      {
-        "q": "What is a Buffer and how does it work?",
-        "a": "<p><code>Buffer</code> is a subclass of <code>Uint8Array</code> that represents a fixed-size chunk of raw binary memory allocated <em>outside</em> the V8 heap. It's essential for working with binary data: files, network packets, images, crypto operations.</p><pre>// Creating Buffers\nconst b1 = Buffer.from('Hello, World!', 'utf8');  // from string\nconst b2 = Buffer.from([0x48, 0x65, 0x6c]);        // from array\nconst b3 = Buffer.alloc(10);                        // 10 zero-filled bytes (safe)\nconst b4 = Buffer.allocUnsafe(10);                  // 10 bytes, uninitialized (fast)\n\n// Encoding/decoding\nconsole.log(b1.toString('utf8'));    // Hello, World!\nconsole.log(b1.toString('base64')); // SGVsbG8sIFdvcmxkIQ==\nconsole.log(b1.toString('hex'));    // 48656c6c6f2c...\n\n// Slicing — shares memory with original!\nconst slice = b1.slice(0, 5); // 'Hello'\nconsole.log(slice.toString()); // Hello\n\n// Buffer comparison and concatenation\nconst buf = Buffer.concat([b1, b2], b1.length + b2.length);\nconsole.log(Buffer.compare(b1, b2)); // -1, 0, or 1\n\n// Convert Buffer to/from JSON\nconst json = JSON.stringify(b1);      // {type:'Buffer',data:[72,101,...]}\nconst back = Buffer.from(JSON.parse(json).data);\n\n// NEVER use deprecated: new Buffer() — doesn't zero-fill, security risk</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "4. HTTP & Networking",
-    "items": [
-      {
-        "q": "How do you create a production-ready Express application?",
-        "a": "<p>A production Express app needs more than just <code>app.listen()</code>. Here's a comprehensive setup:</p><pre>const express = require('express');\nconst helmet  = require('helmet');\nconst cors    = require('cors');\nconst compression = require('compression');\nconst { rateLimit } = require('express-rate-limit');\n\nconst app = express();\n\n// Security headers\napp.use(helmet());\n\n// CORS — restrict origins in production\napp.use(cors({\n  origin: process.env.ALLOWED_ORIGINS?.split(',') || false,\n  credentials: true\n}));\n\n// Parse JSON bodies (limit size to prevent DoS)\napp.use(express.json({ limit: '1mb' }));\napp.use(express.urlencoded({ extended: true, limit: '1mb' }));\n\n// Compress responses\napp.use(compression());\n\n// Rate limiting\napp.use('/api/', rateLimit({\n  windowMs: 15 * 60 * 1000, // 15 min\n  max: 100,\n  standardHeaders: true\n}));\n\n// Request ID for tracing\napp.use((req, res, next) =&gt; {\n  req.id = require('crypto').randomUUID();\n  res.setHeader('X-Request-Id', req.id);\n  next();\n});\n\n// Routes\napp.use('/api/users', require('./routes/users'));\n\n// 404 handler\napp.use((req, res) =&gt; res.status(404).json({ error: 'Not found' }));\n\n// Centralized error handler (must be last, 4 args)\napp.use((err, req, res, next) =&gt; {\n  const status = err.status || err.statusCode || 500;\n  logger.error({ err, reqId: req.id }, 'Request error');\n  res.status(status).json({\n    error: status &lt; 500 ? err.message : 'Internal server error'\n  });\n});\n\nmodule.exports = app;</pre>"
-      },
-      {
-        "q": "How do WebSockets work in Node.js and how do you scale them?",
-        "a": "<p>WebSockets provide a persistent, full-duplex TCP connection between client and server, established via an HTTP upgrade handshake. They're ideal for real-time features: chat, live notifications, collaborative editing, gaming.</p><pre>// Server with the 'ws' library\nconst { WebSocketServer } = require('ws');\nconst wss = new WebSocketServer({ port: 8080 });\n\n// Track connected clients\nconst clients = new Map();\n\nwss.on('connection', (ws, req) =&gt; {\n  const userId = authenticate(req); // parse JWT from query/cookie\n  clients.set(userId, ws);\n\n  ws.on('message', async (data) =&gt; {\n    const msg = JSON.parse(data);\n    // Broadcast to all connected clients\n    wss.clients.forEach(client =&gt; {\n      if (client.readyState === ws.OPEN) {\n        client.send(JSON.stringify({ from: userId, ...msg }));\n      }\n    });\n  });\n\n  ws.on('close', () =&gt; clients.delete(userId));\n\n  // Ping/pong to detect dead connections\n  ws.isAlive = true;\n  ws.on('pong', () =&gt; ws.isAlive = true);\n});\n\n// Heartbeat — remove dead connections\nsetInterval(() =&gt; {\n  wss.clients.forEach(ws =&gt; {\n    if (!ws.isAlive) return ws.terminate();\n    ws.isAlive = false;\n    ws.ping();\n  });\n}, 30000);</pre><h4>Scaling WebSockets horizontally:</h4><ul><li>WebSocket connections are stateful — a client connected to server A can't receive messages broadcast on server B</li><li>Solution: <strong>Redis Pub/Sub</strong> as a message bus between servers</li><li>Or use <strong>Socket.IO with Redis adapter</strong> — handles this automatically</li></ul><pre>// Redis Pub/Sub pattern for multi-server WS\nconst { createClient } = require('redis');\nconst pub = createClient(); const sub = createClient();\nawait Promise.all([pub.connect(), sub.connect()]);\n\n// Subscribe to broadcast channel\nawait sub.subscribe('broadcast', (message) =&gt; {\n  // Forward to all local WS clients\n  wss.clients.forEach(ws =&gt; ws.send(message));\n});\n\n// Publish from any server instance\nawait pub.publish('broadcast', JSON.stringify({ type: 'msg', text }));</pre>"
-      },
-      {
-        "q": "How do you implement request validation and input sanitization?",
-        "a": "<p>Never trust client input. Validate structure, types, and ranges; sanitize to remove dangerous content.</p><pre>const { z } = require('zod'); // schema validation\nconst createOrderSchema = z.object({\n  items: z.array(z.object({\n    productId: z.string().uuid(),\n    quantity:  z.number().int().min(1).max(100)\n  })).min(1).max(50),\n  shippingAddress: z.object({\n    street:  z.string().min(1).max(200),\n    city:    z.string().min(1).max(100),\n    country: z.string().length(2) // ISO 3166-1 alpha-2\n  }),\n  couponCode: z.string().regex(/^[A-Z0-9]{6,12}$/).optional()\n});\n\n// Validation middleware factory\nconst validate = (schema) =&gt; (req, res, next) =&gt; {\n  const result = schema.safeParse(req.body);\n  if (!result.success) {\n    return res.status(400).json({\n      error: 'Validation failed',\n      details: result.error.issues.map(i =&gt; ({\n        field: i.path.join('.'), message: i.message\n      }))\n    });\n  }\n  req.body = result.data; // replace with parsed/coerced data\n  next();\n};\n\napp.post('/orders', validate(createOrderSchema), createOrderHandler);\n\n// Sanitization — strip HTML to prevent XSS\nconst DOMPurify = require('isomorphic-dompurify');\nconst clean = DOMPurify.sanitize(userInput, { ALLOWED_TAGS: [] });\n\n// SQL injection is prevented by parameterized queries — ALWAYS use them\nconst { rows } = await pool.query(\n  'SELECT * FROM users WHERE email = $1 AND active = $2',\n  [email, true] // parameters, never string interpolation\n);</pre>"
-      },
-      {
-        "q": "How do you implement authentication with JWT and refresh tokens?",
-        "a": "<p>A robust auth system uses short-lived access tokens and long-lived refresh tokens. Access tokens are stateless; refresh tokens are stored server-side (database or Redis) enabling revocation.</p><pre>const jwt = require('jsonwebtoken');\nconst ACCESS_SECRET  = process.env.JWT_ACCESS_SECRET;\nconst REFRESH_SECRET = process.env.JWT_REFRESH_SECRET;\n\n// Issue tokens on login\nasync function login(req, res) {\n  const user = await db.findUserByEmail(req.body.email);\n  const valid = await bcrypt.compare(req.body.password, user.passwordHash);\n  if (!user || !valid) return res.status(401).json({ error: 'Invalid credentials' });\n\n  const accessToken = jwt.sign(\n    { sub: user.id, role: user.role },\n    ACCESS_SECRET,\n    { expiresIn: '15m' } // SHORT — minimize damage if stolen\n  );\n  const refreshToken = jwt.sign(\n    { sub: user.id, tokenFamily: randomUUID() },\n    REFRESH_SECRET,\n    { expiresIn: '30d' }\n  );\n\n  // Store refresh token hash in DB for revocation\n  await db.saveRefreshToken(user.id, hash(refreshToken));\n\n  res.json({ accessToken });\n  // Refresh token in httpOnly cookie — JS can't read it\n  res.cookie('refreshToken', refreshToken, {\n    httpOnly: true, secure: true, sameSite: 'strict', maxAge: 30*86400*1000\n  });\n}\n\n// Verify middleware\nconst authenticate = (req, res, next) =&gt; {\n  const token = req.headers.authorization?.split(' ')[1];\n  if (!token) return res.sendStatus(401);\n  try {\n    req.user = jwt.verify(token, ACCESS_SECRET);\n    next();\n  } catch (err) {\n    res.status(403).json({ error: 'Invalid or expired token' });\n  }\n};\n\n// Refresh endpoint\nasync function refresh(req, res) {\n  const token = req.cookies.refreshToken;\n  try {\n    const payload = jwt.verify(token, REFRESH_SECRET);\n    const stored = await db.getRefreshToken(payload.sub);\n    if (!stored || stored !== hash(token)) throw new Error('Revoked');\n    // Issue new access token\n    const accessToken = jwt.sign({ sub: payload.sub }, ACCESS_SECRET, { expiresIn: '15m' });\n    res.json({ accessToken });\n  } catch { res.sendStatus(401); }\n}</pre>"
-      },
-      {
-        "q": "How do you implement rate limiting properly for distributed systems?",
-        "a": "<p>Basic in-memory rate limiting breaks when you have multiple Node.js instances — each instance has its own counter. You need a shared data store.</p><pre>// Problem: each of 4 PM2 workers has its own counter\n// With max: 100 per 15min, effective limit is 400 per user!\n\n// Solution 1: Redis-backed rate limiter\nconst rateLimit = require('express-rate-limit');\nconst { RedisStore } = require('rate-limit-redis');\nconst redis = require('ioredis');\n\nconst client = new redis(process.env.REDIS_URL);\n\nconst apiLimiter = rateLimit({\n  windowMs: 15 * 60 * 1000,\n  max: 100,\n  standardHeaders: true,\n  store: new RedisStore({\n    client,\n    prefix: 'rl:'\n  })\n});\n\n// Different limits for different endpoints\nconst authLimiter = rateLimit({\n  windowMs: 15 * 60 * 1000,\n  max: 10, // stricter for auth endpoints\n  skipSuccessfulRequests: true, // only count failures\n  store: new RedisStore({ client, prefix: 'rl:auth:' })\n});\n\napp.use('/api/', apiLimiter);\napp.use('/auth/', authLimiter);\n\n// Solution 2: Token bucket with Bottleneck (per-user limits)\nconst Bottleneck = require('bottleneck/es5');\nconst getUserLimiter = (userId) =&gt; new Bottleneck({\n  id: 'user:' + userId,\n  reservoir: 100,\n  reservoirRefreshAmount: 100,\n  reservoirRefreshInterval: 15 * 60 * 1000,\n  datastore: 'ioredis', // shared across instances\n  clearDatastore: false,\n  clientOptions: { url: process.env.REDIS_URL }\n});</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "5. Performance & Optimization",
-    "items": [
-      {
-        "q": "How do you profile and diagnose performance issues in Node.js?",
-        "a": "<p>Performance issues fall into two categories: <em>CPU-bound</em> (blocking the event loop) and <em>memory-bound</em> (leaks, excessive allocation). Different tools for each.</p><h4>CPU profiling:</h4><pre>// Method 1: V8 built-in profiler\nnode --prof app.js\n# generates isolate-XXXX-v8.log\nnode --prof-process isolate-*.log &gt; profile.txt\n\n// Method 2: clinic.js flamegraph (easiest)\nnpm install -g clinic\nclinic flame -- node app.js\n# opens interactive flamegraph in browser\n\n// Method 3: Chrome DevTools — connect to running process\nnode --inspect app.js\n# open chrome://inspect\n# Click 'Profile' tab, start CPU profiling, send traffic, stop</pre><h4>Event loop monitoring:</h4><pre>const { monitorEventLoopDelay } = require('perf_hooks');\nconst h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\nsetInterval(() =&gt; {\n  const p99 = h.percentile(99);\n  if (p99 &gt; 100) logger.warn({ p99 }, 'Event loop lag high!');\n  h.reset();\n}, 60000);\n\n// Custom timing for specific operations\nconst { performance, PerformanceObserver } = require('perf_hooks');\nperformance.mark('db-start');\nawait db.query('SELECT ...');\nperformance.mark('db-end');\nperformance.measure('db-query', 'db-start', 'db-end');</pre>"
-      },
-      {
-        "q": "How do you detect and fix memory leaks in Node.js?",
-        "a": "<p>Memory leaks cause gradual heap growth until the process is killed or crashes with OOM. The key is taking heap snapshots and comparing them over time.</p><h4>Common causes and fixes:</h4><pre>// 1. EventEmitter listeners accumulating\nconst emitter = new EventEmitter();\n// BAD: new listener added on every request\napp.use((req, res, next) =&gt; {\n  emitter.on('event', handler); // LEAK!\n  next();\n});\n// GOOD: register once at startup\nemitter.on('event', handler);\n\n// 2. Closures in setInterval\nlet data = [];\nsetInterval(() =&gt; {\n  data.push(bigObject()); // grows forever!\n  processLatest(data[data.length-1]);\n}, 1000);\n// FIX: don't accumulate, keep only what you need\nsetInterval(() =&gt; {\n  const latest = bigObject();\n  processLatest(latest);\n  // latest is GC'd after interval callback returns\n}, 1000);\n\n// 3. Unbounded cache\nconst cache = {}; // grows forever!\n// FIX: use LRU cache with size limit\nconst { LRUCache } = require('lru-cache');\nconst cache = new LRUCache({ max: 1000, ttl: 1000 * 60 * 5 });\n\n// Detection: heap snapshot comparison\nconst v8 = require('v8');\nv8.writeHeapSnapshot(); // take snapshot 1\nsetTimeout(() =&gt; v8.writeHeapSnapshot(), 60000); // take snapshot 2\n// Compare in Chrome DevTools: Memory tab → Load snapshots → Comparison</pre>"
-      },
-      {
-        "q": "What are Node.js performance best practices?",
-        "a": "<h4>Event loop health:</h4><ul><li>Never use sync APIs in request handlers: <code>fs.readFileSync</code>, <code>crypto.pbkdf2Sync</code>, <code>JSON.parse</code> on large strings — all block</li><li>Move CPU-intensive work to Worker Threads</li><li>Break long synchronous loops with <code>setImmediate</code> to yield to the event loop</li></ul><h4>I/O efficiency:</h4><ul><li>Stream large files: never <code>fs.readFile</code> for multi-MB files in HTTP handlers</li><li>Use connection pooling for every database</li><li>Batch database queries — avoid N+1</li><li>Use <code>Promise.all</code> for parallel independent async operations</li></ul><h4>HTTP efficiency:</h4><ul><li>Enable gzip/brotli compression (saves 60-80% bandwidth)</li><li>Use HTTP/2 (multiplexing, header compression)</li><li>Cache aggressively — in-process LRU for hot data, Redis for shared state, CDN for static assets</li><li>Use ETag / Last-Modified to enable browser caching</li></ul><h4>Process-level:</h4><ul><li>Use cluster or PM2 <code>-i max</code> to use all CPU cores</li><li>Put nginx or Caddy in front — handle SSL termination, static files, and connection buffering</li><li>Tune <code>--max-old-space-size</code> to match your container's RAM</li></ul><pre>// Yielding the event loop in a heavy loop\nasync function processMillionItems(items) {\n  for (let i = 0; i &lt; items.length; i++) {\n    process(items[i]);\n    if (i % 1000 === 0) {\n      await new Promise(resolve =&gt; setImmediate(resolve)); // yield!\n    }\n  }\n}</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "6. Security",
-    "items": [
-      {
-        "q": "What are the OWASP Top 10 risks relevant to Node.js and how do you mitigate them?",
-        "a": "<h4>Most relevant to Node.js APIs:</h4><ul><li><strong>Broken Access Control</strong> — always verify permissions server-side; never trust client-sent role data; use attribute-based access control (ABAC)</li><li><strong>Cryptographic Failures</strong> — use bcrypt/argon2 for passwords; AES-256-GCM for encryption; never roll your own crypto; use HTTPS everywhere</li><li><strong>Injection</strong> — SQL: parameterized queries always; NoSQL: sanitize operators; OS: never pass user input to exec(); use <code>execFile</code> with args array</li><li><strong>Insecure Design</strong> — rate limit all endpoints; implement account lockout; validate business rules server-side</li><li><strong>Security Misconfiguration</strong> — use helmet.js; remove X-Powered-By; disable directory listing; use least-privilege DB users</li><li><strong>Vulnerable Components</strong> — run <code>npm audit</code> in CI; use Snyk or Dependabot; update dependencies regularly</li><li><strong>Identification/Authentication Failures</strong> — short-lived JWTs + refresh tokens; MFA; secure password reset flows</li><li><strong>SSRF</strong> — validate and allowlist URLs before fetching; block internal IP ranges (<code>169.254.x.x</code>, <code>10.x.x.x</code>)</li></ul><pre>// SSRF prevention — block internal URLs\nconst { URL } = require('url');\nconst dns = require('dns/promises');\n\nasync function isSafeUrl(urlStr) {\n  const url = new URL(urlStr);\n  if (!['http:', 'https:'].includes(url.protocol)) return false;\n  const addresses = await dns.resolve4(url.hostname);\n  const blocked = /^(10\\.|172\\.(1[6-9]|2\\d|3[01])\\.|192\\.168\\.|127\\.|169\\.254\\.)/;\n  return !addresses.some(ip =&gt; blocked.test(ip));\n}</pre>"
-      },
-      {
-        "q": "How do you prevent prototype pollution?",
-        "a": "<p>Prototype pollution occurs when an attacker injects properties into <code>Object.prototype</code>, affecting all objects in the process.</p><pre>// Attack via deep merge (lodash &lt;4.17.11 was vulnerable)\nconst payload = { '__proto__': { 'isAdmin': true } };\n_.merge({}, payload);\nconsole.log({}.isAdmin); // true — ALL objects are now admins!\n\n// Prevention 1: Use Object.create(null) for user-controlled dicts\nconst safe = Object.create(null); // no prototype at all!\nsafe.__proto__; // undefined — attack has no effect\n\n// Prevention 2: Validate before merging\nfunction safeMerge(target, source) {\n  const FORBIDDEN = ['__proto__', 'constructor', 'prototype'];\n  for (const key of Object.keys(source)) {\n    if (FORBIDDEN.includes(key)) continue;\n    if (typeof source[key] === 'object') {\n      target[key] = target[key] || {};\n      safeMerge(target[key], source[key]);\n    } else {\n      target[key] = source[key];\n    }\n  }\n}\n\n// Prevention 3: Freeze the prototype (in critical apps)\nObject.freeze(Object.prototype);\n\n// Prevention 4: Use Map instead of plain objects for user data\nconst store = new Map(); // Maps don't have __proto__ issues\nstore.set('__proto__', 'harmless');\n\n// Prevention 5: Node.js flag\nnode --frozen-intrinsics app.js</pre>"
-      },
-      {
-        "q": "How do you implement secure file uploads?",
-        "a": "<p>File uploads are a common attack vector. Multiple layers of validation are required.</p><pre>const multer  = require('multer');\nconst sharp   = require('sharp'); // for image validation\nconst crypto  = require('crypto');\n\n// Never trust file extension or Content-Type header alone!\n// Check magic bytes (file signature) to determine real type\nconst fileTypeFromBuffer = require('file-type').fromBuffer;\n\nconst ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);\n\nconst upload = multer({\n  storage: multer.memoryStorage(), // buffer for inspection\n  limits: {\n    fileSize: 5 * 1024 * 1024, // 5 MB max\n    files: 1\n  }\n});\n\napp.post('/upload', upload.single('image'), async (req, res) =&gt; {\n  const buffer = req.file.buffer;\n\n  // 1. Validate real MIME type from magic bytes\n  const type = await fileTypeFromBuffer(buffer);\n  if (!type || !ALLOWED_MIME_TYPES.has(type.mime)) {\n    return res.status(400).json({ error: 'Invalid file type' });\n  }\n\n  // 2. Re-encode image to strip EXIF / embedded payloads\n  const safeImage = await sharp(buffer)\n    .resize({ width: 2000, withoutEnlargement: true })\n    .jpeg({ quality: 85 })\n    .toBuffer();\n\n  // 3. Generate unpredictable filename — never use original!\n  const filename = crypto.randomUUID() + '.jpg';\n\n  // 4. Upload to S3 — never serve from app filesystem\n  await s3.upload({ Bucket: 'my-bucket', Key: filename, Body: safeImage }).promise();\n  res.json({ url: 'https://cdn.example.com/' + filename });\n});</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "7. Testing",
-    "items": [
-      {
-        "q": "How do you structure a comprehensive test suite for a Node.js API?",
-        "a": "<p>A well-structured test suite covers multiple layers with different trade-offs between speed, isolation, and confidence.</p><pre>// Unit test — pure function, no dependencies\n// src/utils/calculateDiscount.test.js\ndescribe('calculateDiscount', () =&gt; {\n  test('applies percentage discount', () =&gt; {\n    expect(calculateDiscount(100, { type: 'percent', value: 20 })).toBe(80);\n  });\n  test('never goes below zero', () =&gt; {\n    expect(calculateDiscount(10, { type: 'percent', value: 150 })).toBe(0);\n  });\n  test('throws for invalid discount type', () =&gt; {\n    expect(() =&gt; calculateDiscount(100, { type: 'invalid' })).toThrow();\n  });\n});\n\n// Integration test — real DB, mocked external services\n// src/modules/orders/order.service.test.js\nbeforeAll(async () =&gt; {\n  // Testcontainers: spin up real PostgreSQL in Docker\n  container = await new GenericContainer('postgres:15')\n    .withEnvironment({ POSTGRES_PASSWORD: 'test' })\n    .start();\n  db = await connectDb(container.getConnectionUri());\n  await runMigrations(db);\n});\nafterAll(() =&gt; container.stop());\nbeforeEach(() =&gt; db.query('DELETE FROM orders'));\n\n// API / HTTP test — full stack minus external services\n// src/modules/orders/order.routes.test.js\nconst request = require('supertest');\nconst app = require('../../app');\n\ntest('POST /api/orders creates order and returns 201', async () =&gt; {\n  const res = await request(app)\n    .post('/api/orders')\n    .set('Authorization', 'Bearer ' + validToken)\n    .send({ items: [{ productId: uuid, quantity: 2 }] })\n    .expect(201);\n\n  expect(res.body).toMatchObject({\n    id: expect.any(String),\n    status: 'pending',\n    total: expect.any(Number)\n  });\n});</pre>"
-      },
-      {
-        "q": "How do you mock external services and modules in Jest?",
-        "a": "<pre>// 1. Mock an entire module\njest.mock('./emailService', () =&gt; ({\n  sendEmail: jest.fn().mockResolvedValue({ messageId: 'mock-123' }),\n  sendBulk:  jest.fn().mockResolvedValue({ sent: 10 })\n}));\nconst emailService = require('./emailService');\n\n// 2. Spy on a method without fully replacing module\nconst stripe = require('stripe');\nconst chargeSpy = jest.spyOn(stripe.charges, 'create')\n  .mockResolvedValue({ id: 'ch_test', status: 'succeeded' });\n\n// 3. Mock HTTP calls with nock\nconst nock = require('nock');\nnock('https://api.stripe.com')\n  .post('/v1/charges')\n  .reply(200, { id: 'ch_test', status: 'succeeded' });\n\n// 4. Mock timers\njest.useFakeTimers();\nconst { scheduleRetry } = require('./retry');\ntest('retries after 5 seconds', () =&gt; {\n  const fn = jest.fn();\n  scheduleRetry(fn, 5000);\n  expect(fn).not.toHaveBeenCalled();\n  jest.advanceTimersByTime(5000);\n  expect(fn).toHaveBeenCalledTimes(1);\n});\njest.useRealTimers();\n\n// 5. Restore mocks between tests\nbeforeEach(() =&gt; jest.clearAllMocks());\nafterAll(()  =&gt; jest.restoreAllMocks());</pre>"
-      },
-      {
-        "q": "What is contract testing and how does Pact work with Node.js?",
-        "a": "<p>Contract testing verifies that two services (consumer and provider) agree on their API interface, without requiring both to be running simultaneously. This is critical for microservices.</p><pre>// Consumer side (e.g. frontend/BFF calling user-service)\nconst { PactV3, MatchersV3 } = require('@pact-foundation/pact');\nconst { like, regex } = MatchersV3;\n\nconst provider = new PactV3({\n  consumer: 'OrderService',\n  provider: 'UserService'\n});\n\ntest('gets user by ID', async () =&gt; {\n  await provider\n    .given('user 123 exists')\n    .uponReceiving('a request for user 123')\n    .withRequest({ method: 'GET', path: '/users/123',\n                   headers: { Accept: 'application/json' } })\n    .willRespondWith({\n      status: 200,\n      body: {\n        id: like('123'),\n        name: like('Alice'),\n        email: regex('.*@.*', 'alice@example.com')\n      }\n    })\n    .executeTest(async (mockServer) =&gt; {\n      const client = new UserClient(mockServer.url);\n      const user = await client.getUser('123');\n      expect(user.name).toBe('Alice');\n    });\n});\n// Pact saves contract to pacts/ directory\n// Provider runs verifications against saved contracts in CI</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "8. Databases & ORMs",
-    "items": [
-      {
-        "q": "How do you handle database transactions correctly in Node.js?",
-        "a": "<p>Transactions ensure atomicity — either all operations succeed or all are rolled back. Getting this right is critical for data integrity.</p><pre>// Raw pg — explicit transaction management\nasync function transferFunds(fromId, toId, amount) {\n  const client = await pool.connect();\n  try {\n    await client.query('BEGIN');\n    await client.query(\n      'UPDATE accounts SET balance = balance - $1 WHERE id = $2 AND balance &gt;= $1',\n      [amount, fromId]\n    );\n    // Check rows affected — if 0, insufficient funds\n    const res = await client.query('SELECT balance FROM accounts WHERE id = $1', [fromId]);\n    if (res.rows[0].balance &lt; 0) throw new Error('Insufficient funds');\n    await client.query(\n      'UPDATE accounts SET balance = balance + $1 WHERE id = $2',\n      [amount, toId]\n    );\n    await client.query('INSERT INTO transactions(from_id,to_id,amount) VALUES($1,$2,$3)',\n      [fromId, toId, amount]);\n    await client.query('COMMIT');\n  } catch (err) {\n    await client.query('ROLLBACK');\n    throw err;\n  } finally {\n    client.release(); // ALWAYS release the client!\n  }\n}\n\n// Prisma — interactive transactions\nconst result = await prisma.$transaction(async (tx) =&gt; {\n  const sender = await tx.account.update({\n    where: { id: fromId },\n    data: { balance: { decrement: amount } }\n  });\n  if (sender.balance &lt; 0) throw new Error('Insufficient funds');\n  return tx.account.update({\n    where: { id: toId },\n    data: { balance: { increment: amount } }\n  });\n}, {\n  maxWait: 5000,   // max time waiting to acquire a connection\n  timeout: 10000,  // max duration of transaction\n  isolationLevel: 'Serializable'\n});</pre>"
-      },
-      {
-        "q": "What is the N+1 query problem and how do you solve it?",
-        "a": "<p>The N+1 problem is one of the most common performance killers in data-heavy applications. It occurs when code makes one query to get a list, then N more queries to get related data for each item.</p><pre>// THE PROBLEM — N+1\nconst posts = await Post.findAll();       // 1 query\nfor (const post of posts) {\n  post.author = await User.findById(post.authorId); // N queries!\n  post.tags   = await Tag.findByPost(post.id);       // N more queries!\n}\n// With 100 posts: 1 + 100 + 100 = 201 queries!\n\n// SOLUTION 1: Eager loading (JOIN)\nconst posts = await Post.findAll({\n  include: [\n    { model: User, as: 'author', attributes: ['id', 'name', 'avatar'] },\n    { model: Tag, as: 'tags' }\n  ]\n}); // 2-3 queries total (Sequelize may use subqueries)\n\n// SOLUTION 2: DataLoader — batch and cache per request\nconst DataLoader = require('dataloader');\nconst userLoader = new DataLoader(async (ids) =&gt; {\n  // Single query for ALL ids requested in this tick\n  const users = await User.findAll({ where: { id: ids } });\n  // MUST return in same order as input ids!\n  return ids.map(id =&gt; users.find(u =&gt; u.id === id) || null);\n});\n\n// In GraphQL resolver — DataLoader batches all loads per tick\nconst PostResolver = {\n  author: (post) =&gt; userLoader.load(post.authorId),  // batched!\n  // 100 posts → still just 1 SQL query for authors\n};\n\n// SOLUTION 3: Manual join and group\nconst [posts, users] = await Promise.all([Post.findAll(), User.findAll()]);\nconst userMap = new Map(users.map(u =&gt; [u.id, u]));\nposts.forEach(p =&gt; p.author = userMap.get(p.authorId));</pre>"
-      },
-      {
-        "q": "How do you implement a repository pattern in Node.js?",
-        "a": "<p>The Repository pattern abstracts data access behind an interface, making it easy to swap databases, mock in tests, and keep business logic clean.</p><pre>// Interface (TypeScript) / contract\nclass UserRepository {\n  async findById(id)        { throw new Error('Not implemented'); }\n  async findByEmail(email)  { throw new Error('Not implemented'); }\n  async create(data)        { throw new Error('Not implemented'); }\n  async update(id, data)    { throw new Error('Not implemented'); }\n  async delete(id)          { throw new Error('Not implemented'); }\n  async findMany(filters)   { throw new Error('Not implemented'); }\n}\n\n// Production implementation using Prisma\nclass PrismaUserRepository extends UserRepository {\n  constructor(prisma) { super(); this.db = prisma; }\n\n  findById(id) {\n    return this.db.user.findUnique({ where: { id } });\n  }\n  findByEmail(email) {\n    return this.db.user.findUnique({ where: { email } });\n  }\n  create(data) {\n    return this.db.user.create({ data });\n  }\n  findMany({ role, active, skip = 0, take = 20 } = {}) {\n    return this.db.user.findMany({\n      where: { ...(role && { role }), ...(active !== undefined && { active }) },\n      skip, take, orderBy: { createdAt: 'desc' }\n    });\n  }\n}\n\n// Test implementation (in-memory)\nclass InMemoryUserRepository extends UserRepository {\n  constructor() { super(); this.store = new Map(); }\n  findById(id)    { return Promise.resolve(this.store.get(id) || null); }\n  create(data)    {\n    const user = { id: randomUUID(), ...data, createdAt: new Date() };\n    this.store.set(user.id, user);\n    return Promise.resolve(user);\n  }\n}\n\n// Service — depends only on the interface, not the implementation\nclass UserService {\n  constructor(userRepo) { this.users = userRepo; } // inject!\n  async getProfile(id) {\n    const user = await this.users.findById(id);\n    if (!user) throw new NotFoundError('User not found');\n    return user;\n  }\n}\n\n// Tests use InMemoryUserRepository — no DB needed, lightning fast</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "9. Architecture & Patterns",
-    "items": [
-      {
-        "q": "How do you structure a large Node.js project?",
-        "a": "<p>Structure should reflect your domain, enforce separation of concerns, and make the codebase navigable for a team. Two proven approaches:</p><h4>Feature-first (recommended for most apps):</h4><pre>src/\n├── config/\n│   ├── database.js     # DB connection\n│   ├── redis.js        # Redis client\n│   └── index.js        # Validated env config\n├── modules/\n│   ├── users/\n│   │   ├── user.router.js      # Express routes — HTTP only\n│   │   ├── user.controller.js  # Req/res parsing, calls service\n│   │   ├── user.service.js     # Business logic, no HTTP concepts\n│   │   ├── user.repository.js  # Data access, no business logic\n│   │   ├── user.schema.js      # Zod/Joi validation schemas\n│   │   └── user.test.js        # All layers tested together\n│   ├── orders/\n│   └── products/\n├── middleware/\n│   ├── auth.js         # JWT verification\n│   ├── errorHandler.js # Centralized error handling\n│   └── requestLogger.js\n├── shared/\n│   ├── errors.js       # Custom error classes\n│   ├── pagination.js   # Reusable pagination helper\n│   └── logger.js       # Shared pino instance\n├── app.js              # Express wiring — no business logic\n└── server.js           # HTTP server start + graceful shutdown\n\n// Key rules:\n// - Controller NEVER talks to repository directly\n// - Service NEVER imports req/res\n// - Repository NEVER contains business rules\n// - Each module is self-contained — can be extracted to microservice</pre>"
-      },
-      {
-        "q": "What is the Circuit Breaker pattern and how do you implement it?",
-        "a": "<p>When a downstream service fails, without a circuit breaker, every request to your service hangs waiting for the timeout, exhausting your connection pool and causing cascading failures.</p><pre>// Using 'opossum' library\nconst CircuitBreaker = require('opossum');\n\nasync function callPaymentService(data) {\n  const res = await fetch('http://payment-svc/charge', {\n    method: 'POST',\n    body: JSON.stringify(data),\n    signal: AbortSignal.timeout(3000) // 3s timeout\n  });\n  if (!res.ok) throw new Error('Payment service error: ' + res.status);\n  return res.json();\n}\n\nconst breaker = new CircuitBreaker(callPaymentService, {\n  timeout: 3000,                 // fail if function takes longer\n  errorThresholdPercentage: 50,  // open circuit when &gt;50% fail\n  resetTimeout: 30000,           // try again after 30s\n  volumeThreshold: 5             // minimum 5 calls to calculate error rate\n});\n\n// Fallback when circuit is open — fail gracefully\nbreaker.fallback((data) =&gt; ({\n  success: false, message: 'Payment service unavailable. Will retry.'\n}));\n\n// Observe state changes\nbreaker.on('open',     () =&gt; logger.warn('Payment circuit breaker OPENED'));\nbreaker.on('halfOpen', () =&gt; logger.info('Payment circuit breaker testing'));\nbreaker.on('close',    () =&gt; logger.info('Payment circuit breaker CLOSED'));\n\n// Use it\nconst result = await breaker.fire(paymentData);\n\n// Stats\nconst stats = breaker.stats; // fires, timeouts, rejects, fallbacks</pre>"
-      },
-      {
-        "q": "What is event sourcing and how does it differ from traditional CRUD?",
-        "a": "<p>In traditional CRUD you store the <em>current state</em>. In Event Sourcing you store the <em>sequence of events</em> that led to the current state. The state is derived by replaying events.</p><pre>// Traditional CRUD — just the current balance\n// UPDATE accounts SET balance = 950 WHERE id = 1\n\n// Event Sourcing — store every change as an immutable event\nconst events = [\n  { type: 'AccountOpened',   data: { balance: 1000 }, timestamp: '2024-01-01' },\n  { type: 'MoneyWithdrawn',  data: { amount: 50 },    timestamp: '2024-01-15' },\n  // Current balance: 950\n];\n\n// Rehydrate state by replaying events\nfunction applyEvent(state, event) {\n  switch (event.type) {\n    case 'AccountOpened':  return { ...state, balance: event.data.balance };\n    case 'MoneyDeposited': return { ...state, balance: state.balance + event.data.amount };\n    case 'MoneyWithdrawn': return { ...state, balance: state.balance - event.data.amount };\n    default: return state;\n  }\n}\nconst currentState = events.reduce(applyEvent, {});\n\n// Benefits:\n// - Full audit log built in\n// - Time-travel: replay to any point in time\n// - Event-driven: publish events to message bus for other services\n// - Easy to add new projections (read models) without schema migration\n\n// Challenges:\n// - More complex than CRUD\n// - Eventual consistency for read models\n// - Event schema evolution (versioning old events)\n// Use snapshots to avoid replaying thousands of events:\nasync function getState(aggregateId) {\n  const snapshot = await snapshots.findLatest(aggregateId);\n  const events = await eventStore.findAfter(aggregateId, snapshot?.version ?? 0);\n  return events.reduce(applyEvent, snapshot?.state ?? {});\n}</pre>"
-      },
-      {
-        "q": "How do you implement dependency injection in Node.js?",
-        "a": "<p>Dependency Injection (DI) means passing dependencies (DB connections, services, config) into a module rather than letting it create or import them. This makes testing trivial and reduces coupling.</p><pre>// WITHOUT DI — tightly coupled, hard to test\nconst db = require('../db'); // hardcoded dependency!\nclass UserService {\n  async getUser(id) {\n    return db.query('SELECT * FROM users WHERE id = $1', [id]);\n  }\n}\n\n// WITH DI — loosely coupled\nclass UserService {\n  constructor({ db, emailService, logger }) {\n    this.db    = db;\n    this.email = emailService;\n    this.log   = logger;\n  }\n  async createUser(data) {\n    const user = await this.db.create('users', data);\n    await this.email.sendWelcome(user.email);\n    this.log.info({ userId: user.id }, 'User created');\n    return user;\n  }\n}\n\n// Production wiring (in app.js / server.js)\nconst db           = new PrismaUserRepository(prisma);\nconst emailService = new SendgridEmailService(process.env.SENDGRID_KEY);\nconst logger       = require('./logger');\nconst userService  = new UserService({ db, emailService, logger });\n\n// Test wiring — swap real deps with fakes\nconst userService = new UserService({\n  db:    new InMemoryUserRepository(),\n  email: { sendWelcome: jest.fn() },\n  logger: { info: jest.fn(), error: jest.fn() }\n});\n\n// Scaling with awilix DI container\nconst { createContainer, asClass, asValue } = require('awilix');\nconst container = createContainer();\ncontainer.register({\n  userService: asClass(UserService).scoped(),\n  db:          asValue(prisma)\n});\nconst { userService } = container.cradle;</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "10. DevOps & Production",
-    "items": [
-      {
-        "q": "How do you implement graceful shutdown in Node.js?",
-        "a": "<p>Graceful shutdown ensures in-flight requests complete before the process exits, preventing data corruption and dropped requests. Kubernetes sends SIGTERM 30 seconds before force-killing a pod.</p><pre>const server = require('http').createServer(app);\nconst db     = require('./db');\nconst redis  = require('./redis');\n\nlet isShuttingDown = false;\n\n// Health check — readiness probe stops routing new traffic\napp.get('/health/ready', (req, res) =&gt; {\n  if (isShuttingDown) return res.status(503).json({ status: 'shutting down' });\n  res.json({ status: 'ready' });\n});\n\nasync function shutdown(signal) {\n  logger.info({ signal }, 'Shutdown signal received');\n  isShuttingDown = true;\n\n  // 1. Stop accepting NEW connections\n  server.close(async () =&gt; {\n    logger.info('HTTP server closed');\n\n    try {\n      // 2. Wait for in-flight requests to complete\n      // (server.close() does this — no new accepts, existing finish)\n\n      // 3. Drain connections to dependencies\n      await Promise.all([\n        db.disconnect(),       // close DB pool\n        redis.disconnect(),    // close Redis\n        queue.close(),         // finish queued jobs\n        tracer.shutdown()      // flush traces\n      ]);\n      logger.info('All connections closed — exiting cleanly');\n      process.exit(0);\n    } catch (err) {\n      logger.error({ err }, 'Error during shutdown');\n      process.exit(1);\n    }\n  });\n\n  // Force exit after 30s — don't wait forever\n  const forceExit = setTimeout(() =&gt; {\n    logger.error('Graceful shutdown timeout — forcing exit');\n    process.exit(1);\n  }, 30_000);\n  forceExit.unref(); // don't prevent exit if everything else is done\n}\n\nprocess.on('SIGTERM', () =&gt; shutdown('SIGTERM'));\nprocess.on('SIGINT',  () =&gt; shutdown('SIGINT'));\n\nserver.listen(3000, () =&gt; logger.info('Listening on 3000'));</pre>"
-      },
-      {
-        "q": "How do you build and optimize a Docker image for Node.js?",
-        "a": "<pre># Multi-stage Dockerfile — production best practices\n# Stage 1: Install dependencies\nFROM node:20-alpine AS deps\nWORKDIR /app\n# Copy manifests first — docker caches this layer\n# Only re-runs npm ci if package.json or lock file changes\nCOPY package.json package-lock.json ./\nRUN npm ci --omit=dev --ignore-scripts\n\n# Stage 2: Build TypeScript (if applicable)\nFROM node:20-alpine AS builder\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN npm ci --ignore-scripts\nCOPY tsconfig.json ./\nCOPY src ./src\nRUN npm run build  # tsc compiles to /app/dist\n\n# Stage 3: Production image\nFROM node:20-alpine AS production\n# Security: non-root user\nRUN addgroup -S appgroup &amp;&amp; adduser -S appuser -G appgroup\n\nWORKDIR /app\n# Copy only what's needed for runtime\nCOPY --from=deps     /app/node_modules ./node_modules\nCOPY --from=builder  /app/dist         ./dist\nCOPY package.json ./\n\nUSER appuser\n\n# Document the port\nEXPOSE 3000\n\n# Use exec form — receives signals directly (not via shell)\nCMD [\"node\", \"--max-old-space-size=512\", \"dist/server.js\"]\n\n# .dockerignore — CRITICAL for build speed and image size\n# node_modules/\n# .git/\n# coverage/\n# *.log\n# .env*</pre><h4>Key optimizations:</h4><ul><li>Multi-stage builds exclude build tools from final image</li><li>Alpine base image (~5MB vs ~900MB for full Debian)</li><li>Layer caching: copy package.json before source code</li><li><code>npm ci</code> — reproducible installs from lockfile</li><li>Non-root user — limits blast radius of container escape</li></ul>"
-      },
-      {
-        "q": "How do you implement structured logging and observability?",
-        "a": "<p>Observability has three pillars: Logs, Metrics, and Traces. In Node.js, these work together to give full visibility into system behavior.</p><pre>// Structured logging with pino (fastest Node.js logger)\nconst pino = require('pino');\nconst logger = pino({\n  level: process.env.LOG_LEVEL || 'info',\n  // In development: pretty-print\n  transport: process.env.NODE_ENV !== 'production'\n    ? { target: 'pino-pretty', options: { colorize: true } }\n    : undefined,\n  // Always include these fields\n  base: { service: 'order-api', version: process.env.npm_package_version }\n});\n\n// Request logging middleware (adds requestId to every log in the request)\nconst { AsyncLocalStorage } = require('async_hooks');\nconst requestContext = new AsyncLocalStorage();\n\napp.use((req, res, next) =&gt; {\n  const ctx = { requestId: req.headers['x-request-id'] || randomUUID() };\n  requestContext.run(ctx, () =&gt; {\n    const start = Date.now();\n    res.on('finish', () =&gt; {\n      logger.info({\n        ...requestContext.getStore(),\n        method: req.method, path: req.path,\n        status: res.statusCode,\n        duration: Date.now() - start\n      }, 'Request completed');\n    });\n    next();\n  });\n});\n\n// Metrics with prom-client\nconst { Counter, Histogram, register } = require('prom-client');\nconst httpRequests = new Counter({\n  name: 'http_requests_total',\n  help: 'Total HTTP requests',\n  labelNames: ['method', 'route', 'status']\n});\nconst httpDuration = new Histogram({\n  name: 'http_request_duration_seconds',\n  labelNames: ['method', 'route'],\n  buckets: [0.01, 0.05, 0.1, 0.5, 1, 5]\n});\n\napp.get('/metrics', async (req, res) =&gt; {\n  res.set('Content-Type', register.contentType);\n  res.send(await register.metrics());\n});</pre>"
-      },
-      {
-        "q": "How do you implement CI/CD for a Node.js application?",
-        "a": "<p>A robust pipeline catches issues before they reach production. Here's a complete GitHub Actions pipeline:</p><pre># .github/workflows/ci.yml\nname: CI/CD\non:\n  push:    { branches: [main, develop] }\n  pull_request: { branches: [main] }\n\nenv:\n  NODE_VERSION: '20'\n  REGISTRY: ghcr.io\n  IMAGE: ghcr.io/${{ github.repository }}\n\njobs:\n  test:\n    runs-on: ubuntu-latest\n    services:\n      postgres:\n        image: postgres:15\n        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: testdb }\n        options: --health-cmd pg_isready --health-interval 10s\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with: { node-version: '${{ env.NODE_VERSION }}', cache: 'npm' }\n      - run: npm ci                          # reproducible install\n      - run: npm run lint                    # ESLint check\n      - run: npm run typecheck               # tsc --noEmit\n      - run: npm run test:ci                 # jest --ci --coverage\n        env: { DATABASE_URL: postgres://postgres:test@localhost/testdb }\n      - uses: codecov/codecov-action@v4      # upload coverage\n\n  build-and-push:\n    needs: test\n    if: github.ref == 'refs/heads/main'\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: docker/login-action@v3\n        with: { registry: '${{ env.REGISTRY }}', username: '${{ github.actor }}',\n                password: '${{ secrets.GITHUB_TOKEN }}' }\n      - uses: docker/build-push-action@v5\n        with:\n          push: true\n          tags: '${{ env.IMAGE }}:${{ github.sha }},${{ env.IMAGE }}:latest'\n          cache-from: type=gha\n          cache-to:   type=gha,mode=max\n\n  deploy:\n    needs: build-and-push\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          kubectl set image deployment/api \\\n            api=${{ env.IMAGE }}:${{ github.sha }}\n          kubectl rollout status deployment/api --timeout=5m</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "11. TypeScript with Node.js",
-    "items": [
-      {
-        "q": "How do you set up a production-ready TypeScript Node.js project?",
-        "a": "<pre>// 1. Initialize\nnpm init -y\nnpm install -D typescript @types/node ts-node tsx\n\n// 2. tsconfig.json — strict, modern config\n{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"commonjs\",\n    \"lib\": [\"ES2022\"],\n    \"outDir\": \"./dist\",\n    \"rootDir\": \"./src\",\n    \"strict\": true,              // enables all strict checks\n    \"noUncheckedIndexedAccess\": true, // arr[i] is T | undefined\n    \"noImplicitReturns\": true,\n    \"noFallthroughCasesInSwitch\": true,\n    \"esModuleInterop\": true,\n    \"skipLibCheck\": true,\n    \"forceConsistentCasingInFileNames\": true,\n    \"baseUrl\": \".\",\n    \"paths\": {\n      \"@/*\": [\"src/*\"]\n    }\n  },\n  \"include\": [\"src\"],\n  \"exclude\": [\"node_modules\", \"dist\", \"**/*.test.ts\"]\n}\n\n// 3. package.json scripts\n{\n  \"scripts\": {\n    \"dev\":       \"tsx watch src/server.ts\",\n    \"build\":     \"tsc --project tsconfig.json\",\n    \"start\":     \"node dist/server.js\",\n    \"typecheck\": \"tsc --noEmit\",\n    \"test\":      \"jest\"\n  }\n}\n\n// 4. Example typed service\ninterface CreateUserDto {\n  email: string;\n  name: string;\n  role?: 'user' | 'admin';\n}\n\ninterface User extends CreateUserDto {\n  id: string;\n  createdAt: Date;\n}\n\nclass UserService {\n  constructor(private readonly repo: UserRepository) {}\n\n  async create(dto: CreateUserDto): Promise&lt;User&gt; {\n    const existing = await this.repo.findByEmail(dto.email);\n    if (existing) throw new ConflictError('Email already in use');\n    return this.repo.create({ ...dto, role: dto.role ?? 'user' });\n  }\n}</pre>"
-      },
-      {
-        "q": "What are TypeScript utility types and how are they useful in Node.js?",
-        "a": "<p>TypeScript's built-in utility types let you transform existing types without duplication — essential for API design and type-safe data manipulation.</p><pre>interface User {\n  id: string;\n  email: string;\n  password: string;\n  name: string;\n  role: 'user' | 'admin';\n  createdAt: Date;\n  updatedAt: Date;\n}\n\n// Omit — exclude fields (e.g. never expose password in API response)\ntype UserPublic = Omit&lt;User, 'password'&gt;;\n\n// Pick — take only specific fields\ntype UserSummary = Pick&lt;User, 'id' | 'name' | 'role'&gt;;\n\n// Partial — all fields optional (for PATCH endpoints)\ntype UpdateUserDto = Partial&lt;Pick&lt;User, 'email' | 'name' | 'role'&gt;&gt;;\n\n// Required — all optional fields become required\ntype StrictUser = Required&lt;User&gt;;\n\n// Record — typed dictionaries\ntype UserCache = Record&lt;string, UserPublic&gt;; // id -&gt; user map\n\n// ReturnType / Parameters — extract from functions\ntype QueryResult = ReturnType&lt;typeof db.findUser&gt;; // Promise&lt;User | null&gt;\ntype FindParams  = Parameters&lt;typeof db.findUser&gt;[0];\n\n// Conditional types — advanced\ntype ApiResponse&lt;T&gt; = T extends null\n  ? { data: null; error: string }\n  : { data: T; error: null };\n\n// Template literal types (TypeScript 4.1+)\ntype EventName = `${string}.created` | `${string}.updated` | `${string}.deleted`;\nconst valid: EventName = 'user.created'; // OK\nconst invalid: EventName = 'user.reset'; // Error!</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "12. Node.js Internals & Advanced",
-    "items": [
-      {
-        "q": "How does AsyncLocalStorage work and what is it used for?",
-        "a": "<p><code>AsyncLocalStorage</code> provides context propagation across async call chains — like thread-local storage, but for async operations. It's the clean way to pass request context (requestId, userId, traceId, tenant) without threading it through every function parameter.</p><pre>const { AsyncLocalStorage } = require('async_hooks');\nconst { randomUUID } = require('crypto');\n\n// Create a store for request context\nconst requestStore = new AsyncLocalStorage();\n\n// Middleware — starts a new context for each request\napp.use((req, res, next) =&gt; {\n  const ctx = {\n    requestId: req.headers['x-request-id'] || randomUUID(),\n    userId:    req.user?.id,\n    startTime: Date.now()\n  };\n  requestStore.run(ctx, next); // all async ops in this request share ctx\n});\n\n// Logger — automatically includes request context without passing it around\nconst logger = {\n  info(msg, data = {}) {\n    const ctx = requestStore.getStore() || {};\n    console.log(JSON.stringify({\n      level: 'info', msg,\n      requestId: ctx.requestId,\n      userId: ctx.userId,\n      ...data\n    }));\n  }\n};\n\n// Service — no need to pass context as parameter!\nclass OrderService {\n  async createOrder(data) {\n    logger.info('Creating order', { items: data.items.length });\n    // requestId and userId are automatically included!\n    const order = await this.db.create(data);\n    logger.info('Order created', { orderId: order.id });\n    return order;\n  }\n}</pre>"
-      },
-      {
-        "q": "What is the vm module and when would you use it?",
-        "a": "<p>The <code>vm</code> module compiles and runs JavaScript in a separate V8 context (sandbox) with an isolated global scope. Common use cases: template engines, plugin systems, REPL implementations, test runners.</p><pre>const vm = require('vm');\n\n// Basic sandboxed execution\nconst sandbox = {\n  total: 0,\n  addItem: (price) =&gt; sandbox.total += price\n};\nvm.createContext(sandbox);\nvm.runInContext('addItem(10.99); addItem(5.50);', sandbox);\nconsole.log(sandbox.total); // 16.49\n\n// Compile once, run multiple times efficiently\nconst script = new vm.Script('Math.pow(x, 2) + y');\nfor (const [x, y] of [[2, 3], [4, 5]]) {\n  console.log(script.runInNewContext({ Math, x, y }));\n  // 7, 21\n}\n\n// IMPORTANT: vm does NOT provide security isolation!\n// Untrusted code can still break out:\nvm.runInNewContext(\n  '(function(){return this})().process.exit(1)' // will crash!\n);\n\n// For REAL sandboxing of untrusted code:\n// - Use 'isolated-vm' package (V8 Isolates)\n// - Run in a separate child_process with restricted permissions\n// - Use Deno or a WebAssembly sandbox</pre>"
-      },
-      {
-        "q": "How do you build a plugin system in Node.js?",
-        "a": "<pre>// Plugin contract\nclass Plugin {\n  constructor(name, version) {\n    this.name = name;\n    this.version = version;\n  }\n  // Lifecycle hooks — override in concrete plugins\n  async onLoad(context) {}       // called when plugin loads\n  async onRequest(req, res) {}   // middleware hook\n  async onShutdown() {}          // cleanup\n}\n\n// Plugin manager\nclass PluginManager {\n  constructor(app) {\n    this.app = app;\n    this.plugins = new Map();\n  }\n\n  async register(plugin) {\n    if (!(plugin instanceof Plugin)) throw new Error('Invalid plugin');\n    if (this.plugins.has(plugin.name)) throw new Error('Duplicate plugin');\n\n    const context = {\n      app:    this.app,\n      logger: createPluginLogger(plugin.name),\n      config: getPluginConfig(plugin.name)\n    };\n\n    await plugin.onLoad(context);\n    this.plugins.set(plugin.name, plugin);\n\n    // Wire middleware hook\n    this.app.use((req, res, next) =&gt; {\n      plugin.onRequest(req, res).then(next).catch(next);\n    });\n  }\n\n  async shutdown() {\n    await Promise.all([...this.plugins.values()].map(p =&gt; p.onShutdown()));\n  }\n}\n\n// Example plugin\nclass RateLimitPlugin extends Plugin {\n  constructor() { super('rate-limit', '1.0.0'); }\n  async onLoad({ config }) {\n    this.limit = config.get('maxRequestsPerMinute', 100);\n  }\n  async onRequest(req, res) {\n    await checkRateLimit(req.ip, this.limit);\n  }\n}\n\n// Usage\nconst pm = new PluginManager(app);\nawait pm.register(new RateLimitPlugin());\nawait pm.register(new MetricsPlugin());</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "13. Microservices & Real-World Scenarios",
-    "items": [
-      {
-        "q": "How do you implement a job queue with BullMQ?",
-        "a": "<p>BullMQ is a Redis-backed job queue that provides reliable, distributed background job processing with features like retries, delays, priorities, rate limiting, and progress tracking.</p><pre>const { Queue, Worker, QueueEvents } = require('bullmq');\nconst { Redis } = require('ioredis');\n\nconst connection = new Redis(process.env.REDIS_URL, {\n  maxRetriesPerRequest: null // required by BullMQ\n});\n\n// ── Producer ──\nconst emailQueue = new Queue('emails', { connection,\n  defaultJobOptions: {\n    attempts: 3,\n    backoff: { type: 'exponential', delay: 2000 },\n    removeOnComplete: { count: 100 }, // keep last 100 completed\n    removeOnFail:    { count: 500 }   // keep last 500 failed for debugging\n  }\n});\n\n// Add jobs\nawait emailQueue.add('welcome',    { userId: 1, email: 'a@b.com' });\nawait emailQueue.add('newsletter', { segment: 'premium' }, {\n  delay:    5 * 60 * 1000,  // send in 5 minutes\n  priority: 10              // lower = higher priority\n});\nawait emailQueue.add('reminder', data, {\n  repeat: { cron: '0 9 * * *' } // every day at 9am\n});\n\n// ── Consumer ──\nconst emailWorker = new Worker('emails', async (job) =&gt; {\n  logger.info({ jobId: job.id, type: job.name }, 'Processing email job');\n  job.updateProgress(10);\n\n  const user = await db.findUser(job.data.userId);\n  job.updateProgress(50);\n\n  await sendEmail(user.email, templates[job.name](job.data));\n  job.updateProgress(100);\n\n  return { sent: true, messageId: uuid() };\n}, {\n  connection,\n  concurrency: 5, // process 5 jobs simultaneously\n});\n\n// ── Error handling ──\nemailWorker.on('completed', (job, result) =&gt;\n  logger.info({ jobId: job.id, result }, 'Job completed'));\nemailWorker.on('failed', (job, err) =&gt;\n  logger.error({ jobId: job.id, err }, 'Job failed'));\n\n// ── Dashboard ──\n// Add bull-board for visual monitoring:\n// const { createBullBoard } = require('@bull-board/api');\n// const router = createBullBoard({ queues: [emailQueue], ... });\n// app.use('/queues', router);</pre>"
-      },
-      {
-        "q": "How do you implement pagination in a REST API efficiently?",
-        "a": "<p>Two main strategies: offset-based and cursor-based. Each has different performance and UX trade-offs.</p><pre>// Strategy 1: Offset pagination — simple, but slow at high offsets\napp.get('/api/users', async (req, res) =&gt; {\n  const page  = Math.max(1, parseInt(req.query.page)  || 1);\n  const limit = Math.min(100, parseInt(req.query.limit) || 20);\n  const offset = (page - 1) * limit;\n\n  const [rows, total] = await Promise.all([\n    db.query('SELECT * FROM users ORDER BY id LIMIT $1 OFFSET $2', [limit, offset]),\n    db.query('SELECT COUNT(*) FROM users')\n  ]);\n\n  const totalCount = parseInt(total.rows[0].count);\n  res.json({\n    data: rows.rows,\n    pagination: {\n      page, limit,\n      total:      totalCount,\n      totalPages: Math.ceil(totalCount / limit),\n      hasNext:    page * limit &lt; totalCount,\n      hasPrev:    page &gt; 1\n    }\n  });\n});\n// Problem: OFFSET 10000 LIMIT 20 — DB must scan 10020 rows!\n\n// Strategy 2: Cursor pagination — constant performance regardless of depth\napp.get('/api/users', async (req, res) =&gt; {\n  const limit  = Math.min(100, parseInt(req.query.limit) || 20);\n  const cursor = req.query.cursor; // last seen id (opaque to client)\n\n  const query = cursor\n    ? 'SELECT * FROM users WHERE id &gt; $1 ORDER BY id LIMIT $2'\n    : 'SELECT * FROM users ORDER BY id LIMIT $1';\n  const params = cursor ? [cursor, limit + 1] : [limit + 1];\n\n  const rows = await db.query(query, params);\n  const hasMore = rows.length &gt; limit;\n  const data = rows.slice(0, limit);\n\n  res.json({\n    data,\n    pagination: {\n      hasMore,\n      nextCursor: hasMore ? Buffer.from(String(data[data.length-1].id)).toString('base64') : null\n      // Encode cursor to make it opaque — clients shouldn't parse it\n    }\n  });\n});\n// Advantages: fast at any depth, stable during inserts</pre>"
-      },
-      {
-        "q": "How do you implement multi-tenancy in a Node.js application?",
-        "a": "<p>Multi-tenancy serves multiple customers (tenants) from a single application deployment. Each approach has different isolation, cost, and complexity trade-offs.</p><pre>// Approach 1: Row-level isolation (simplest, lowest cost)\n// Every table has a tenantId column\n\n// Extract tenantId from JWT in middleware\napp.use(async (req, res, next) =&gt; {\n  if (!req.user?.tenantId) return res.sendStatus(401);\n  req.tenantId = req.user.tenantId;\n  next();\n});\n\n// Service always filters by tenantId\nclass UserService {\n  constructor(private db, private tenantId: string) {}\n\n  findAll() {\n    return this.db.user.findMany({\n      where: { tenantId: this.tenantId } // NEVER forget this!\n    });\n  }\n}\n\n// Use Row-Level Security in PostgreSQL for extra safety\n// Even if app code forgets tenantId, DB refuses:\n// ALTER TABLE users ENABLE ROW LEVEL SECURITY;\n// CREATE POLICY tenant_isolation ON users\n//   USING (tenant_id = current_setting('app.tenant_id')::uuid);\n// SET LOCAL app.tenant_id = 'tenant-uuid';\n\n// Approach 2: Schema-per-tenant (PostgreSQL)\nasync function getTenantDb(tenantId) {\n  const client = await pool.connect();\n  await client.query(`SET search_path TO tenant_${tenantId}, public`);\n  return client;\n}\n\n// Approach 3: Database-per-tenant (maximum isolation)\nconst tenantPools = new Map();\nfunction getTenantPool(tenantId) {\n  if (!tenantPools.has(tenantId)) {\n    tenantPools.set(tenantId, new Pool({\n      connectionString: getTenantDbUrl(tenantId)\n    }));\n  }\n  return tenantPools.get(tenantId);\n}</pre>"
-      },
-      {
-        "q": "How do you implement idempotency for critical API endpoints?",
-        "a": "<p>Idempotency ensures that retrying a request (due to network failure, timeout, or client retry) doesn't cause duplicate side effects — essential for payments, order creation, and state-changing operations.</p><pre>const crypto = require('crypto');\nconst redis  = require('./redis');\n\n// Idempotency middleware\nconst idempotent = (ttl = 86400) =&gt; async (req, res, next) =&gt; {\n  const key = req.headers['idempotency-key'];\n  if (!key) {\n    return res.status(400).json({ error: 'Idempotency-Key header required' });\n  }\n  if (key.length &gt; 255) {\n    return res.status(400).json({ error: 'Idempotency-Key too long' });\n  }\n\n  const cacheKey = 'idem:' + req.user.id + ':' + key; // scoped per user!\n  const cached = await redis.get(cacheKey);\n\n  if (cached) {\n    const { status, body } = JSON.parse(cached);\n    res.setHeader('Idempotent-Replayed', 'true');\n    return res.status(status).json(body); // replay previous response\n  }\n\n  // Capture response to cache\n  const originalJson = res.json.bind(res);\n  res.json = function(body) {\n    if (res.statusCode &lt; 500) { // only cache non-error responses\n      redis.setex(cacheKey, ttl, JSON.stringify({\n        status: res.statusCode,\n        body\n      }));\n    }\n    return originalJson(body);\n  };\n\n  next();\n};\n\n// Apply to payment endpoint\napp.post('/api/payments', authenticate, idempotent(24 * 3600), async (req, res) =&gt; {\n  const payment = await paymentService.charge(req.body);\n  res.status(201).json(payment);\n});\n\n// Client usage:\n// POST /api/payments\n// Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000\n// — safe to retry on network error!</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "14. Node.js Ecosystem & Tooling",
-    "items": [
-      {
-        "q": "What is Fastify and how does it compare to Express?",
-        "a": "<p>Fastify is a modern Node.js web framework designed for high performance and low overhead. It handles ~3x more requests per second than Express on equivalent hardware.</p><h4>Key differences:</h4><table><tr><th>Feature</th><th>Fastify</th><th>Express</th></tr><tr><td>Performance</td><td>~75k req/s</td><td>~25k req/s</td></tr><tr><td>TypeScript</td><td>First-class</td><td>Via @types/express</td></tr><tr><td>Validation</td><td>Built-in (JSON Schema)</td><td>Middleware required</td></tr><tr><td>Logging</td><td>Built-in pino</td><td>Middleware required</td></tr><tr><td>Plugins</td><td>Encapsulated scopes</td><td>Global middleware</td></tr><tr><td>Ecosystem</td><td>Growing</td><td>Massive</td></tr></table><pre>const Fastify = require('fastify');\nconst fastify = Fastify({ logger: true }); // pino built in\n\n// JSON Schema validation — serialization AND parsing\nconst createUserSchema = {\n  body: {\n    type: 'object',\n    required: ['email', 'name'],\n    properties: {\n      email: { type: 'string', format: 'email' },\n      name:  { type: 'string', minLength: 1, maxLength: 100 }\n    }\n  },\n  response: {\n    201: {\n      type: 'object',\n      properties: {\n        id:    { type: 'string' },\n        email: { type: 'string' }\n      }\n    }\n  }\n};\n\nfastify.post('/users', { schema: createUserSchema }, async (req, reply) =&gt; {\n  // req.body is already validated and typed\n  const user = await userService.create(req.body);\n  reply.status(201).send(user);\n});\n\n// Plugin system — encapsulated scope\nfastify.register(async (instance) =&gt; {\n  instance.addHook('preHandler', authMiddleware);\n  instance.get('/protected', handler);\n}, { prefix: '/api' });\n\nawait fastify.listen({ port: 3000, host: '0.0.0.0' });</pre>"
-      },
-      {
-        "q": "How do you debug Node.js applications effectively?",
-        "a": "<h4>Method 1: Chrome DevTools (most powerful)</h4><pre># Start with inspector\nnode --inspect src/server.js\n# Or break on first line\nnode --inspect-brk src/server.js\n\n# Open chrome://inspect in Chrome\n# Click 'inspect' — full breakpoint debugging, call stack, watch expressions</pre><h4>Method 2: VS Code debugger</h4><pre>// .vscode/launch.json\n{\n  \"configurations\": [\n    {\n      \"type\": \"node\",\n      \"request\": \"launch\",\n      \"name\": \"Debug API\",\n      \"program\": \"${workspaceFolder}/src/server.ts\",\n      \"runtimeArgs\": [\"-r\", \"tsx/cjs\"],\n      \"env\": { \"NODE_ENV\": \"development\" },\n      \"sourceMaps\": true,\n      \"skipFiles\": [\"&lt;node_internals&gt;/**\"]\n    },\n    {\n      \"type\": \"node\",\n      \"request\": \"attach\",\n      \"name\": \"Attach to running process\",\n      \"port\": 9229 // default inspector port\n    }\n  ]\n}</pre><h4>Method 3: Programmatic debugging helpers</h4><pre>// util.inspect — deep print any object\nconst { inspect } = require('util');\nconsole.log(inspect(complexObj, { depth: null, colors: true }));\n\n// Trace all async operations (performance impact!)\nnode --async-stack-traces src/server.js\n\n// Find where all async ops originate\nnode --trace-warnings src/server.js\n\n// Memory debugging\nnode --expose-gc src/server.js\n// then in code: global.gc(); process.memoryUsage();\n\n// Trace deprecation warnings with stack traces\nnode --trace-deprecation src/server.js</pre>"
-      },
-      {
-        "q": "How do you handle configuration management across environments?",
-        "a": "<pre>// config/index.ts — single source of truth, validated at startup\nimport { z } from 'zod';\n\nconst schema = z.object({\n  // Server\n  NODE_ENV:  z.enum(['development', 'test', 'production']),\n  PORT:      z.coerce.number().default(3000),\n  HOST:      z.string().default('0.0.0.0'),\n\n  // Database\n  DATABASE_URL: z.string().url(),\n  DB_POOL_MAX:  z.coerce.number().default(20),\n\n  // Redis\n  REDIS_URL: z.string().url(),\n\n  // Auth\n  JWT_SECRET:         z.string().min(32),\n  JWT_EXPIRY:         z.string().default('15m'),\n  REFRESH_TOKEN_TTL:  z.coerce.number().default(30 * 24 * 3600),\n\n  // External services\n  SENDGRID_API_KEY: z.string().optional(),\n  STRIPE_SECRET:    z.string().optional(),\n\n  // Feature flags\n  ENABLE_BETA_FEATURES: z.coerce.boolean().default(false)\n});\n\n// Validate immediately — crash fast with clear error if config is invalid\nconst result = schema.safeParse(process.env);\nif (!result.success) {\n  console.error('Invalid configuration:');\n  result.error.issues.forEach(i =&gt; {\n    console.error(` ${i.path.join('.')}: ${i.message}`);\n  });\n  process.exit(1);\n}\n\nexport const config = result.data;\n\n// .env.development, .env.test, .env.production — never commit!\n// Use dotenv to load:\nimport 'dotenv/config'; // before config/index.ts</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "17. PostgreSQL — Fundamentals",
-    "items": [
-      {
-        "q": "What is MVCC (Multi-Version Concurrency Control) and how does PostgreSQL implement it?",
-        "a": "<p>MVCC allows multiple transactions to read and write data concurrently without locking each other, by keeping multiple versions of the same row.</p><h4>How PostgreSQL implements it:</h4><ul><li>Every row has hidden system columns: <code>xmin</code> (transaction ID that inserted the row) and <code>xmax</code> (transaction ID that deleted/updated it)</li><li>When a row is updated, the old version is <em>not</em> overwritten — a new row version is inserted with a new <code>xmin</code>, and the old version's <code>xmax</code> is set</li><li>Each transaction sees only row versions that were committed before it started (depending on isolation level)</li><li>Old row versions accumulate as <strong>dead tuples</strong> and must be reclaimed by <code>VACUUM</code></li></ul><pre>-- See row version info\nSELECT xmin, xmax, id, name FROM users WHERE id = 1;\n\n-- Dead tuples cause table bloat; check with:\nSELECT relname, n_dead_tup, n_live_tup,\n       last_autovacuum\nFROM pg_stat_user_tables\nORDER BY n_dead_tup DESC;</pre><p><strong>Implication:</strong> Heavy UPDATE/DELETE workloads require regular VACUUM to prevent table bloat and transaction ID wraparound.</p>"
-      },
-      {
-        "q": "What are PostgreSQL transaction isolation levels and how do they differ?",
-        "a": "<p>PostgreSQL supports four isolation levels, controlling which concurrency anomalies a transaction can observe.</p><table><tr><th>Level</th><th>Dirty Read</th><th>Non-Repeatable Read</th><th>Phantom Read</th><th>Serialization Anomaly</th></tr><tr><td>READ UNCOMMITTED</td><td>Impossible*</td><td>Possible</td><td>Possible</td><td>Possible</td></tr><tr><td>READ COMMITTED (default)</td><td>Not possible</td><td>Possible</td><td>Possible</td><td>Possible</td></tr><tr><td>REPEATABLE READ</td><td>Not possible</td><td>Not possible</td><td>Impossible*</td><td>Possible</td></tr><tr><td>SERIALIZABLE</td><td>Not possible</td><td>Not possible</td><td>Not possible</td><td>Not possible</td></tr></table><p>* PostgreSQL never allows dirty reads even at READ UNCOMMITTED. Phantom reads are also prevented at REPEATABLE READ due to snapshot semantics.</p><pre>-- Set per transaction\nBEGIN;\nSET TRANSACTION ISOLATION LEVEL REPEATABLE READ;\nSELECT balance FROM accounts WHERE id = 1;\n-- balance will not change even if another tx commits\nCOMMIT;\n\n-- Serializable for financial operations\nBEGIN ISOLATION LEVEL SERIALIZABLE;\n-- PostgreSQL will abort with serialization_failure\n-- if a conflict is detected; retry in application</pre>"
-      },
-      {
-        "q": "What is the difference between TRUNCATE, DELETE, and DROP in PostgreSQL?",
-        "a": "<table><tr><th>Command</th><th>Removes</th><th>Transactional</th><th>MVCC</th><th>Triggers</th><th>Resets sequence</th></tr><tr><td><code>DELETE</code></td><td>Rows (filtered)</td><td>Yes</td><td>Yes — leaves dead tuples</td><td>Row-level fire</td><td>No</td></tr><tr><td><code>TRUNCATE</code></td><td>All rows instantly</td><td>Yes</td><td>No — physical pages reclaimed</td><td>Statement-level only</td><td>Optional: RESTART IDENTITY</td></tr><tr><td><code>DROP TABLE</code></td><td>Entire table + structure</td><td>Yes</td><td>N/A</td><td>N/A</td><td>N/A</td></tr></table><pre>-- DELETE: slow on large tables, creates dead tuples\nDELETE FROM logs WHERE created_at &lt; now() - interval '90 days';\n\n-- TRUNCATE: fast, no dead tuples, acquires ACCESS EXCLUSIVE lock\nTRUNCATE logs RESTART IDENTITY CASCADE;\n\n-- TRUNCATE is transactional — can be rolled back!\nBEGIN;\nTRUNCATE orders;\nROLLBACK; -- rows are back</pre>"
-      },
-      {
-        "q": "What is VACUUM and ANALYZE in PostgreSQL?",
-        "a": "<h4>VACUUM</h4><p>Reclaims storage occupied by dead tuples (left by MVCC updates/deletes). Also prevents <strong>transaction ID wraparound</strong> — a catastrophic failure that can make data unreadable.</p><h4>VACUUM FULL</h4><p>Rewrites the entire table, physically reclaiming disk space. Requires <code>ACCESS EXCLUSIVE</code> lock — use only during maintenance windows.</p><h4>ANALYZE</h4><p>Collects statistics about column value distribution, which the query planner uses to choose optimal execution plans.</p><pre>-- Routine maintenance (non-blocking)\nVACUUM ANALYZE users;\n\n-- Reclaim actual disk space (blocks all access!)\nVACUUM FULL orders;\n\n-- Check autovacuum health\nSELECT schemaname, relname, last_autovacuum,\n       last_autoanalyze, n_dead_tup\nFROM pg_stat_user_tables\nWHERE n_dead_tup &gt; 1000\nORDER BY n_dead_tup DESC;</pre><p>Autovacuum handles this automatically in production. Tune with <code>autovacuum_vacuum_scale_factor</code> and <code>autovacuum_analyze_scale_factor</code> per table for high-churn tables.</p>"
-      },
-      {
-        "q": "What are sequences and serial types in PostgreSQL?",
-        "a": "<p>Sequences are database objects that generate unique integer values, commonly used for primary keys.</p><pre>-- Modern approach (PostgreSQL 10+) — GENERATED ALWAYS\nCREATE TABLE users (\n  id    BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  email TEXT NOT NULL UNIQUE\n);\n\n-- Old approach — SERIAL (syntactic sugar for sequence + default)\nCREATE TABLE posts (\n  id    BIGSERIAL PRIMARY KEY,  -- same as BIGINT + sequence\n  title TEXT NOT NULL\n);\n\n-- Inspect a sequence\nSELECT * FROM pg_sequences WHERE sequencename = 'users_id_seq';\n\n-- Manually advance / reset (e.g. after bulk insert)\nSELECT setval('users_id_seq', (SELECT MAX(id) FROM users));\n\n-- Get next value without inserting\nSELECT nextval('users_id_seq');</pre><p><strong>Senior note:</strong> Sequences are non-transactional — gaps are normal and expected (rolled-back inserts consume values). Never rely on sequential, gap-free IDs in application logic.</p>"
-      },
-      {
-        "q": "What are CTEs (Common Table Expressions) and when should you use them?",
-        "a": "<p>CTEs (WITH clauses) name a subquery so it can be referenced by name within the same statement. They improve readability and enable recursive queries.</p><pre>-- Basic CTE: readable layered logic\nWITH\n  active_users AS (\n    SELECT id, email FROM users WHERE deleted_at IS NULL\n  ),\n  recent_orders AS (\n    SELECT user_id, COUNT(*) AS order_count\n    FROM orders\n    WHERE created_at &gt; now() - interval '30 days'\n    GROUP BY user_id\n  )\nSELECT u.email, COALESCE(o.order_count, 0) AS orders\nFROM active_users u\nLEFT JOIN recent_orders o ON o.user_id = u.id\nORDER BY orders DESC;\n\n-- Recursive CTE: org chart / tree traversal\nWITH RECURSIVE org_tree AS (\n  -- Base case: top-level employees\n  SELECT id, name, manager_id, 1 AS depth\n  FROM employees WHERE manager_id IS NULL\n  UNION ALL\n  -- Recursive case\n  SELECT e.id, e.name, e.manager_id, t.depth + 1\n  FROM employees e\n  JOIN org_tree t ON t.id = e.manager_id\n)\nSELECT * FROM org_tree ORDER BY depth, name;</pre><p><strong>PostgreSQL 12+:</strong> CTEs are by default <em>inlined</em> (optimizable). Use <code>WITH name AS MATERIALIZED (...)</code> to force the old fence/optimization-barrier behavior when you need it.</p>"
-      },
-      {
-        "q": "What are window functions in PostgreSQL and how do you use them?",
-        "a": "<p>Window functions perform a calculation across a set of rows related to the current row, without collapsing them into a single grouped row.</p><pre>-- ROW_NUMBER, RANK, DENSE_RANK\nSELECT\n  employee_id,\n  department,\n  salary,\n  ROW_NUMBER() OVER (PARTITION BY department ORDER BY salary DESC) AS row_num,\n  RANK()       OVER (PARTITION BY department ORDER BY salary DESC) AS rank,\n  DENSE_RANK() OVER (PARTITION BY department ORDER BY salary DESC) AS dense_rank\nFROM employees;\n\n-- Running totals and moving averages\nSELECT\n  order_date,\n  amount,\n  SUM(amount)  OVER (ORDER BY order_date) AS running_total,\n  AVG(amount)  OVER (ORDER BY order_date\n                    ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS moving_avg_7d,\n  LAG(amount, 1)  OVER (ORDER BY order_date) AS prev_day,\n  LEAD(amount, 1) OVER (ORDER BY order_date) AS next_day\nFROM daily_sales;\n\n-- Top N per group (common interview question)\nSELECT * FROM (\n  SELECT *, ROW_NUMBER() OVER (PARTITION BY department ORDER BY salary DESC) AS rn\n  FROM employees\n) sub WHERE rn &lt;= 3; -- top 3 earners per department</pre>"
-      },
-      {
-        "q": "What is the difference between UNION, UNION ALL, INTERSECT, and EXCEPT?",
-        "a": "<table><tr><th>Operator</th><th>Returns</th><th>Duplicates</th><th>Performance</th></tr><tr><td><code>UNION</code></td><td>Rows in A or B</td><td>Removed (implicit DISTINCT)</td><td>Slower — must sort/hash</td></tr><tr><td><code>UNION ALL</code></td><td>Rows in A or B</td><td>Kept</td><td>Fastest — no dedup</td></tr><tr><td><code>INTERSECT</code></td><td>Rows in both A and B</td><td>Removed</td><td>Slower</td></tr><tr><td><code>INTERSECT ALL</code></td><td>Rows in both A and B</td><td>Kept (min count)</td><td>Moderate</td></tr><tr><td><code>EXCEPT</code></td><td>Rows in A but not B</td><td>Removed</td><td>Slower</td></tr></table><pre>-- Always prefer UNION ALL when you know there are no duplicates\n-- or when duplicates are acceptable — avoids expensive sort/hash\nSELECT id, email FROM active_users\nUNION ALL\nSELECT id, email FROM archived_users;\n\n-- EXCEPT: find users who never placed an order\nSELECT id FROM users\nEXCEPT\nSELECT DISTINCT user_id FROM orders;</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "18. PostgreSQL — Indexes & Query Performance",
-    "items": [
-      {
-        "q": "What types of indexes does PostgreSQL support and when do you use each?",
-        "a": "<table><tr><th>Index Type</th><th>Best for</th><th>Notes</th></tr><tr><td><code>B-Tree</code></td><td>Equality, range queries, sorting, default</td><td>Used 95% of the time; handles =, &lt;, &gt;, BETWEEN, LIKE 'prefix%'</td></tr><tr><td><code>Hash</code></td><td>Equality only (=)</td><td>Faster than B-Tree for pure equality; cannot scan ranges</td></tr><tr><td><code>GiST</code></td><td>Geometric, range types, full-text, nearest-neighbor</td><td>Enables PostGIS spatial queries; <code>&amp;&amp;</code> operator</td></tr><tr><td><code>GIN</code></td><td>Arrays, JSONB, full-text search, tsvector</td><td>Indexes individual elements inside composite values</td></tr><tr><td><code>BRIN</code></td><td>Very large naturally-ordered tables (time-series, logs)</td><td>Tiny index; stores min/max per page range; great for append-only data</td></tr><tr><td><code>SP-GiST</code></td><td>Non-balanced tree structures (IP ranges, phone trees)</td><td>Space-partitioned; efficient for certain data distributions</td></tr></table><pre>-- B-Tree (default)\nCREATE INDEX idx_users_email ON users(email);\n\n-- GIN for JSONB querying\nCREATE INDEX idx_events_data ON events USING GIN(data);\nSELECT * FROM events WHERE data @&gt; '{\"type\": \"click\"}';\n\n-- GIN for full-text search\nCREATE INDEX idx_articles_search\n  ON articles USING GIN(to_tsvector('english', title || ' ' || body));\n\n-- BRIN for time-series (IoT sensor data, logs)\nCREATE INDEX idx_metrics_time ON metrics USING BRIN(recorded_at);\n\n-- Partial index — index only the interesting subset\nCREATE INDEX idx_orders_pending\n  ON orders(created_at) WHERE status = 'pending';</pre>"
-      },
-      {
-        "q": "How do you use EXPLAIN and EXPLAIN ANALYZE to tune queries?",
-        "a": "<p><code>EXPLAIN</code> shows the <em>planned</em> execution; <code>EXPLAIN ANALYZE</code> actually <em>runs</em> the query and shows real timings. Always use <code>ANALYZE BUFFERS</code> when tuning.</p><pre>EXPLAIN (ANALYZE, BUFFERS, FORMAT TEXT)\nSELECT u.email, COUNT(o.id) AS order_count\nFROM users u\nJOIN orders o ON o.user_id = u.id\nWHERE u.created_at &gt; '2024-01-01'\nGROUP BY u.id, u.email\nHAVING COUNT(o.id) &gt; 5;</pre><h4>Key things to look for:</h4><ul><li><strong>Seq Scan on large table</strong> — missing index; consider adding one</li><li><strong>rows= estimate vs actual</strong> — large mismatch means stale statistics; run ANALYZE</li><li><strong>Hash Join vs Nested Loop</strong> — nested loop on large sets = slow; check join column indexes</li><li><strong>Buffers: shared hit vs read</strong> — high 'read' means data not in cache; consider increasing <code>shared_buffers</code></li><li><strong>Sort with Disk usage</strong> — increase <code>work_mem</code> for this session to sort in RAM</li></ul><pre>-- Temporarily increase work_mem for one session\nSET work_mem = '256MB';\nEXPLAIN ANALYZE SELECT ... ORDER BY big_column;</pre>"
-      },
-      {
-        "q": "What is a partial index and when should you use it?",
-        "a": "<p>A partial index only indexes rows that satisfy a <code>WHERE</code> condition. It is smaller, faster to build, and can be much more selective than a full index.</p><pre>-- Index only unprocessed jobs (tiny fraction of the table)\nCREATE INDEX idx_jobs_unprocessed\n  ON jobs(created_at)\n  WHERE processed_at IS NULL;\n\n-- The query must match the WHERE clause to use the index\nSELECT * FROM jobs\nWHERE processed_at IS NULL\nORDER BY created_at\nLIMIT 10;\n\n-- Partial unique constraint: one pending order per user\nCREATE UNIQUE INDEX idx_one_pending_per_user\n  ON orders(user_id)\n  WHERE status = 'pending';\n\n-- Index only active users (huge perf win if 90%+ are inactive)\nCREATE INDEX idx_active_users_email\n  ON users(email)\n  WHERE deleted_at IS NULL;</pre><p><strong>When to use:</strong> a column has very low cardinality overall but high cardinality within the subset you query (e.g., status = 'pending' is rare), or you want to enforce a conditional unique constraint.</p>"
-      },
-      {
-        "q": "What is a covering index and what is an index-only scan?",
-        "a": "<p>A <strong>covering index</strong> includes all columns needed by a query so the planner can answer it entirely from the index without touching the heap (table) at all — an <strong>index-only scan</strong>.</p><pre>-- Without covering index: index scan + heap fetch for each row\nCREATE INDEX idx_orders_user ON orders(user_id);\nSELECT user_id, status, total FROM orders WHERE user_id = 42;\n-- Planner must visit the heap to get 'status' and 'total'\n\n-- With covering index: no heap access needed\nCREATE INDEX idx_orders_covering\n  ON orders(user_id)\n  INCLUDE (status, total); -- PostgreSQL 11+ INCLUDE syntax\nSELECT user_id, status, total FROM orders WHERE user_id = 42;\n-- Index-only scan: all data in the index itself\n\n-- Verify in EXPLAIN\nEXPLAIN SELECT user_id, status, total FROM orders WHERE user_id = 42;\n-- Look for: \"Index Only Scan\" and \"Heap Fetches: 0\"</pre><p><strong>Note:</strong> Index-only scans require a recently vacuumed table (visibility map must be up to date). Check <code>Heap Fetches</code> in EXPLAIN ANALYZE — if non-zero, VACUUM the table.</p>"
-      },
-      {
-        "q": "How does PostgreSQL decide between a sequential scan and an index scan?",
-        "a": "<p>The query planner uses <strong>cost estimates</strong> based on table statistics to choose the cheapest plan. It considers:</p><ul><li><strong>Table size</strong> — small tables are cheaper to seq-scan than to traverse an index + fetch heap pages</li><li><strong>Selectivity</strong> — what fraction of rows match; &gt;~10-20% selectivity usually favors seq scan</li><li><strong>Data clustering</strong> — if rows matching the index condition are clustered on few pages, an index scan is cheap; if scattered, the planner may prefer seq scan</li><li><strong>Available indexes</strong> — type, columns, statistics</li></ul><pre>-- Force the planner to prefer index scan (testing only!)\nSET enable_seqscan = OFF;\nEXPLAIN SELECT * FROM orders WHERE status = 'pending';\nSET enable_seqscan = ON; -- always re-enable!\n\n-- Check if statistics are up to date\nSELECT tablename, attname, n_distinct, correlation\nFROM pg_stats\nWHERE tablename = 'orders' AND attname = 'status';\n\n-- High correlation (near 1) means physically ordered — index scans are cheap\n-- Low correlation (near 0) means scattered — planner may prefer seq scan</pre>"
-      },
-      {
-        "q": "What is a composite index and how does the column order matter?",
-        "a": "<p>A composite index covers multiple columns. PostgreSQL can use it for queries that filter on a <strong>prefix</strong> of the indexed columns (leftmost-prefix rule).</p><pre>CREATE INDEX idx_orders_composite ON orders(user_id, status, created_at);\n\n-- Uses the index (full prefix match)\nSELECT * FROM orders WHERE user_id = 1 AND status = 'paid' AND created_at &gt; '2024-01-01';\n\n-- Uses the index (partial prefix)\nSELECT * FROM orders WHERE user_id = 1 AND status = 'paid';\n\n-- Uses the index (leading column only)\nSELECT * FROM orders WHERE user_id = 1;\n\n-- CANNOT use the index (skips leading column)\nSELECT * FROM orders WHERE status = 'paid'; -- seq scan or needs own index\nSELECT * FROM orders WHERE created_at &gt; '2024-01-01'; -- same</pre><h4>Column ordering rules:</h4><ol><li>Put equality-filtered columns first (<code>user_id = ?</code>)</li><li>Then range-filtered columns (<code>created_at &gt; ?</code>)</li><li>Then columns needed for sorting (to avoid a sort step)</li><li>Use <code>INCLUDE</code> for extra columns needed only in output (covering index)</li></ol>"
-      },
-      {
-        "q": "What causes slow queries in PostgreSQL and how do you find them?",
-        "a": "<h4>Common causes:</h4><ul><li>Missing indexes on join columns or WHERE predicates</li><li>Stale statistics (planner picks wrong plan) — run ANALYZE</li><li>N+1 queries from ORMs</li><li>Fetching too many rows (missing LIMIT)</li><li>Sorting without an index</li><li>Using functions on indexed columns: <code>WHERE LOWER(email) = ?</code> won't use a standard index</li><li>High lock contention / blocking transactions</li></ul><pre>-- Enable slow query logging (postgresql.conf)\nlog_min_duration_statement = 500  -- log queries &gt; 500ms\nlog_statement = 'none'\n\n-- Find slow queries via pg_stat_statements extension\nCREATE EXTENSION IF NOT EXISTS pg_stat_statements;\n\nSELECT query,\n       calls,\n       mean_exec_time::numeric(10,2) AS mean_ms,\n       total_exec_time::numeric(10,2) AS total_ms,\n       rows / calls AS rows_per_call\nFROM pg_stat_statements\nORDER BY total_exec_time DESC\nLIMIT 20;\n\n-- Find currently running long queries\nSELECT pid, now() - query_start AS duration, query, state\nFROM pg_stat_activity\nWHERE state != 'idle' AND query_start &lt; now() - interval '30 seconds'\nORDER BY duration DESC;</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "19. PostgreSQL — Data Modeling",
-    "items": [
-      {
-        "q": "What are the different ways to model one-to-many and many-to-many relationships in PostgreSQL?",
-        "a": "<pre>-- One-to-many: foreign key\nCREATE TABLE users (\n  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  email TEXT NOT NULL UNIQUE\n);\nCREATE TABLE posts (\n  id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n  title   TEXT NOT NULL\n);\nCREATE INDEX idx_posts_user_id ON posts(user_id);\n\n-- Many-to-many: junction table\nCREATE TABLE tags    (id BIGSERIAL PRIMARY KEY, name TEXT UNIQUE);\nCREATE TABLE post_tags (\n  post_id BIGINT REFERENCES posts(id) ON DELETE CASCADE,\n  tag_id  BIGINT REFERENCES tags(id)  ON DELETE CASCADE,\n  PRIMARY KEY (post_id, tag_id)  -- composite PK prevents duplicates\n);\n\n-- Self-referential: tree structure (e.g. categories, org chart)\nCREATE TABLE categories (\n  id        BIGSERIAL PRIMARY KEY,\n  parent_id BIGINT REFERENCES categories(id),\n  name      TEXT NOT NULL\n);</pre><p><strong>ON DELETE choices:</strong> <code>CASCADE</code> (delete children), <code>SET NULL</code> (nullify FK), <code>RESTRICT</code> (block parent delete), <code>NO ACTION</code> (default, same as RESTRICT but deferred).</p>"
-      },
-      {
-        "q": "What is table inheritance in PostgreSQL and when is it useful?",
-        "a": "<p>PostgreSQL supports table inheritance — a child table inherits all columns from its parent. Useful for partitioning strategies and polymorphic models.</p><pre>-- Parent table\nCREATE TABLE vehicles (\n  id    BIGSERIAL PRIMARY KEY,\n  make  TEXT,\n  model TEXT,\n  year  INT\n);\n\n-- Child inherits all parent columns + adds its own\nCREATE TABLE cars        (LIKE vehicles INCLUDING ALL, num_doors INT);\nCREATE TABLE motorcycles (LIKE vehicles INCLUDING ALL, has_sidecar BOOL);\n\n-- Or true inheritance (less common in modern PG):\nCREATE TABLE electric_vehicles () INHERITS (vehicles);\nALTER TABLE electric_vehicles ADD COLUMN battery_kwh NUMERIC;\n\n-- Query parent to get all rows including children\nSELECT * FROM vehicles; -- includes rows from children\n-- Query only parent, excluding children\nSELECT * FROM ONLY vehicles;</pre><p><strong>Modern alternative:</strong> For partitioning, use declarative <code>PARTITION BY</code> instead of inheritance. For polymorphism, consider a <code>type</code> discriminator column or JSONB for variable attributes.</p>"
-      },
-      {
-        "q": "How do you store and query hierarchical/tree data in PostgreSQL?",
-        "a": "<h4>Pattern 1: Adjacency List (simple, recursive CTE for traversal)</h4><pre>-- Table\nCREATE TABLE categories (\n  id BIGSERIAL PRIMARY KEY, name TEXT,\n  parent_id BIGINT REFERENCES categories(id)\n);\n\n-- Query full tree with recursive CTE\nWITH RECURSIVE tree AS (\n  SELECT id, name, parent_id, 0 AS depth, ARRAY[id] AS path\n  FROM categories WHERE parent_id IS NULL\n  UNION ALL\n  SELECT c.id, c.name, c.parent_id, t.depth+1, t.path || c.id\n  FROM categories c JOIN tree t ON t.id = c.parent_id\n)\nSELECT * FROM tree ORDER BY path;</pre><h4>Pattern 2: ltree extension (fast, purpose-built)</h4><pre>CREATE EXTENSION ltree;\nCREATE TABLE nodes (\n  id   BIGSERIAL PRIMARY KEY,\n  path ltree  -- e.g. 'Top.Electronics.Phones'\n);\nCREATE INDEX idx_nodes_path ON nodes USING GIST(path);\n\nSELECT * FROM nodes WHERE path &lt;@ 'Top.Electronics'; -- all descendants\nSELECT * FROM nodes WHERE path ~ 'Top.*{1}.Phones';   -- pattern match</pre><h4>Pattern 3: Closure Table (fastest reads, extra storage)</h4><p>Stores all ancestor-descendant pairs in a separate table — O(1) subtree queries at the cost of more writes and storage.</p>"
-      },
-      {
-        "q": "What is JSONB in PostgreSQL and when should you use it over a relational model?",
-        "a": "<p><code>JSONB</code> stores JSON as a binary decomposed format — indexable, queryable, and faster to read than the <code>JSON</code> type (which stores raw text).</p><pre>-- JSONB column\nCREATE TABLE products (\n  id         BIGSERIAL PRIMARY KEY,\n  name       TEXT NOT NULL,\n  attributes JSONB  -- variable schema per product type\n);\n\n-- GIN index for containment queries\nCREATE INDEX idx_products_attrs ON products USING GIN(attributes);\n\n-- Query operators\nSELECT * FROM products\nWHERE attributes @&gt; '{\"color\": \"red\", \"size\": \"L\"}'; -- containment\n\nSELECT * FROM products\nWHERE attributes -&gt;&gt; 'brand' = 'Nike';              -- extract as text\n\nSELECT * FROM products\nWHERE (attributes -&gt; 'price')::numeric &lt; 100;       -- cast and compare\n\n-- Update a single key without rewriting the whole document\nUPDATE products\nSET attributes = attributes || '{\"on_sale\": true}'\nWHERE id = 42;</pre><h4>Use JSONB when:</h4><ul><li>Schema varies per row (EAV pattern, product attributes, metadata)</li><li>You're storing event payloads or webhook data for later querying</li><li>Columns would otherwise be mostly NULL in a wide table</li></ul><h4>Avoid JSONB when:</h4><ul><li>You query the same fields consistently — use proper columns with indexes</li><li>You need foreign keys or constraints on the values inside</li></ul>"
-      },
-      {
-        "q": "What are PostgreSQL constraints and how do you enforce data integrity?",
-        "a": "<pre>CREATE TABLE orders (\n  id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  user_id    BIGINT NOT NULL REFERENCES users(id),\n  status     TEXT NOT NULL DEFAULT 'pending'\n               CHECK (status IN ('pending','paid','shipped','cancelled')),\n  total      NUMERIC(12,2) NOT NULL CHECK (total &gt;= 0),\n  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n\n  -- Named table-level constraint\n  CONSTRAINT chk_paid_has_total\n    CHECK (status != 'paid' OR total &gt; 0)\n);\n\n-- Unique constraint (single column)\nALTER TABLE users ADD CONSTRAINT uq_users_email UNIQUE (email);\n\n-- Unique constraint (multi-column)\nALTER TABLE subscriptions\n  ADD CONSTRAINT uq_one_active_per_user\n  UNIQUE (user_id, plan_id);\n\n-- Deferred constraint (checked at COMMIT, not per-statement)\n-- Useful for circular FK situations\nALTER TABLE nodes\n  ADD CONSTRAINT fk_nodes_parent\n  FOREIGN KEY (parent_id) REFERENCES nodes(id)\n  DEFERRABLE INITIALLY DEFERRED;\n\n-- Exclusion constraint (no overlapping booking periods)\nCREATE TABLE bookings (\n  room_id INT,\n  during  TSTZRANGE,\n  EXCLUDE USING GIST (room_id WITH =, during WITH &amp;&amp;)\n);</pre>"
-      },
-      {
-        "q": "What is normalization and when should you denormalize in PostgreSQL?",
-        "a": "<h4>Normal Forms</h4><ul><li><strong>1NF</strong> — atomic values; no repeating groups</li><li><strong>2NF</strong> — 1NF + no partial dependency on a composite key</li><li><strong>3NF</strong> — 2NF + no transitive dependency (non-key column depending on another non-key column)</li><li><strong>BCNF</strong> — stricter 3NF; every determinant is a candidate key</li></ul><h4>When to denormalize:</h4><ul><li>Read-heavy reporting queries that JOIN many tables repeatedly</li><li>Pre-aggregated columns (e.g. <code>order_count</code> on users table) for dashboard performance</li><li>Event/analytics tables where immutability allows duplication</li><li>JSONB for variable attributes avoids a wide sparse table</li></ul><pre>-- Materialized view as a denormalization strategy\nCREATE MATERIALIZED VIEW user_stats AS\nSELECT\n  u.id,\n  u.email,\n  COUNT(o.id)   AS total_orders,\n  SUM(o.total)  AS lifetime_value,\n  MAX(o.created_at) AS last_order_at\nFROM users u\nLEFT JOIN orders o ON o.user_id = u.id\nGROUP BY u.id, u.email;\n\nCREATE UNIQUE INDEX ON user_stats(id);\n\n-- Refresh (can be concurrent with CONCURRENTLY keyword)\nREFRESH MATERIALIZED VIEW CONCURRENTLY user_stats;</pre>"
-      }
-    ]
-  },
-  {
-    "cat": "20. PostgreSQL — Advanced Features",
-    "items": [
-      {
-        "q": "What is table partitioning in PostgreSQL and what are the types?",
-        "a": "<p>Partitioning splits a large logical table into smaller physical subtables (partitions), improving query performance and maintenance (e.g. dropping old partitions is instant).</p><h4>Types:</h4><ul><li><strong>Range</strong> — partition by a range of values (dates, IDs). Most common for time-series data.</li><li><strong>List</strong> — partition by an explicit list of values (country, region, status)</li><li><strong>Hash</strong> — partition by hash of a column; evenly distributes data across N partitions</li></ul><pre>-- Range partitioning by month\nCREATE TABLE events (\n  id         BIGINT,\n  user_id    BIGINT,\n  type       TEXT,\n  created_at TIMESTAMPTZ NOT NULL\n) PARTITION BY RANGE (created_at);\n\n-- Create partitions (or automate with pg_partman)\nCREATE TABLE events_2024_01\n  PARTITION OF events\n  FOR VALUES FROM ('2024-01-01') TO ('2024-02-01');\n\nCREATE TABLE events_2024_02\n  PARTITION OF events\n  FOR VALUES FROM ('2024-02-01') TO ('2024-03-01');\n\n-- Query hits only the relevant partition (partition pruning)\nSELECT * FROM events\nWHERE created_at BETWEEN '2024-01-01' AND '2024-01-31';\n\n-- Drop an old partition instantly (no VACUUM needed)\nDROP TABLE events_2023_01;\n\n-- Attach/detach without downtime\nCREATE TABLE events_2024_03 (LIKE events);\nALTER TABLE events ATTACH PARTITION events_2024_03\n  FOR VALUES FROM ('2024-03-01') TO ('2024-04-01');</pre>"
-      },
-      {
-        "q": "What are stored procedures and functions in PostgreSQL? What is the difference?",
-        "a": "<table><tr><th>Feature</th><th>Function (CREATE FUNCTION)</th><th>Procedure (CREATE PROCEDURE, PG 11+)</th></tr><tr><td>Return value</td><td>Must return a value or void</td><td>No return value (uses OUT params)</td></tr><tr><td>Transaction control</td><td>Cannot COMMIT/ROLLBACK inside</td><td>Can COMMIT/ROLLBACK inside</td></tr><tr><td>Called with</td><td>SELECT fn() or in expressions</td><td>CALL proc()</td></tr><tr><td>Use in triggers</td><td>Yes</td><td>No</td></tr></table><pre>-- Function: returns a value, used in SELECT\nCREATE OR REPLACE FUNCTION get_user_balance(p_user_id BIGINT)\nRETURNS NUMERIC\nLANGUAGE plpgsql\nAS $$\nDECLARE\n  v_balance NUMERIC;\nBEGIN\n  SELECT COALESCE(SUM(amount), 0)\n  INTO v_balance\n  FROM transactions\n  WHERE user_id = p_user_id AND status = 'settled';\n  RETURN v_balance;\nEND;\n$$;\n\nSELECT email, get_user_balance(id) FROM users;\n\n-- Procedure: for multi-step workflows with transaction control\nCREATE OR REPLACE PROCEDURE process_batch_payments()\nLANGUAGE plpgsql AS $$\nDECLARE r RECORD;\nBEGIN\n  FOR r IN SELECT id FROM orders WHERE status = 'pending' LIMIT 100 LOOP\n    PERFORM charge_order(r.id);\n    COMMIT; -- commit per row to reduce lock time\n  END LOOP;\nEND;\n$$;</pre>"
-      },
-      {
-        "q": "What are triggers in PostgreSQL and how do you use them?",
-        "a": "<p>Triggers automatically execute a function in response to INSERT, UPDATE, DELETE, or TRUNCATE events on a table.</p><pre>-- Step 1: create the trigger function (must return TRIGGER)\nCREATE OR REPLACE FUNCTION update_updated_at()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  NEW.updated_at = now();\n  RETURN NEW; -- RETURN NEW for row-level BEFORE triggers\nEND;\n$$;\n\n-- Step 2: attach the trigger to a table\nCREATE TRIGGER trg_users_updated_at\nBEFORE UPDATE ON users\nFOR EACH ROW\nEXECUTE FUNCTION update_updated_at();\n\n-- Audit log trigger\nCREATE OR REPLACE FUNCTION audit_changes()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  INSERT INTO audit_log(table_name, operation, old_data, new_data, changed_at)\n  VALUES (TG_TABLE_NAME, TG_OP,\n          to_jsonb(OLD), to_jsonb(NEW), now());\n  RETURN NEW;\nEND;\n$$;\n\nCREATE TRIGGER trg_orders_audit\nAFTER INSERT OR UPDATE OR DELETE ON orders\nFOR EACH ROW EXECUTE FUNCTION audit_changes();</pre><p><strong>Timing:</strong> BEFORE triggers can modify the row (<code>NEW</code>). AFTER triggers see the final committed state. INSTEAD OF triggers are used on views.</p>"
-      },
-      {
-        "q": "What is LISTEN/NOTIFY in PostgreSQL and how is it used in Node.js?",
-        "a": "<p>LISTEN/NOTIFY is PostgreSQL's built-in pub/sub mechanism. Clients subscribe to channels; any connected client (or trigger) can broadcast a payload to all subscribers instantly.</p><pre>-- In any psql session or trigger:\nNOTIFY orders_channel, '{\"orderId\": 123, \"status\": \"paid\"}';\n\n-- In Node.js with pg\nconst { Client } = require('pg');\nconst client = new Client({ connectionString: process.env.DB_URL });\nawait client.connect();\n\nawait client.query('LISTEN orders_channel');\n\nclient.on('notification', (msg) =&gt; {\n  const payload = JSON.parse(msg.payload);\n  console.log('New event on channel', msg.channel, payload);\n  // Trigger WebSocket push, invalidate cache, etc.\n});\n\n// From a trigger — real-time change notifications\nCREATE OR REPLACE FUNCTION notify_order_change()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  PERFORM pg_notify('orders_channel',\n    json_build_object('id', NEW.id, 'status', NEW.status)::text);\n  RETURN NEW;\nEND;\n$$;\n\nCREATE TRIGGER trg_notify_orders\nAFTER INSERT OR UPDATE ON orders\nFOR EACH ROW EXECUTE FUNCTION notify_order_change();</pre><p><strong>Limitations:</strong> payload max 8000 bytes; not persistent (missed if not connected); not a replacement for Kafka. Good for simple real-time invalidation or lightweight event streaming.</p>"
-      },
-      {
-        "q": "What is a materialized view and how does it differ from a regular view?",
-        "a": "<table><tr><th>Feature</th><th>View</th><th>Materialized View</th></tr><tr><td>Data storage</td><td>None — executes query each time</td><td>Physically stores result on disk</td></tr><tr><td>Query performance</td><td>Same as underlying query</td><td>Fast — reads from cache</td></tr><tr><td>Data freshness</td><td>Always current</td><td>Stale until REFRESH</td></tr><tr><td>Indexable</td><td>No</td><td>Yes — can create indexes on it</td></tr><tr><td>Use case</td><td>Simplify complex queries</td><td>Expensive aggregations, reporting</td></tr></table><pre>-- Materialized view with index for fast reporting\nCREATE MATERIALIZED VIEW monthly_revenue AS\nSELECT\n  date_trunc('month', created_at) AS month,\n  SUM(total) AS revenue,\n  COUNT(*) AS order_count\nFROM orders\nWHERE status = 'paid'\nGROUP BY 1;\n\nCREATE UNIQUE INDEX ON monthly_revenue(month);\n\n-- Non-blocking refresh (requires unique index)\nREFRESH MATERIALIZED VIEW CONCURRENTLY monthly_revenue;\n\n-- Auto-refresh via pg_cron extension\nSELECT cron.schedule(\n  'refresh-revenue', '0 * * * *',\n  'REFRESH MATERIALIZED VIEW CONCURRENTLY monthly_revenue'\n);</pre>"
-      },
-      {
-        "q": "What is logical replication in PostgreSQL and how does it work?",
-        "a": "<p>Logical replication replicates data at the SQL level (individual row changes) rather than at the block level (physical streaming replication). It allows selective replication and cross-version migration.</p><pre>-- Publisher side (source DB)\nALTER SYSTEM SET wal_level = 'logical';\n-- Requires restart\n\nCREATE PUBLICATION my_pub FOR TABLE users, orders;\n-- Or all tables:\nCREATE PUBLICATION my_pub FOR ALL TABLES;\n\n-- Subscriber side (target DB)\nCREATE SUBSCRIPTION my_sub\n  CONNECTION 'host=source-db dbname=myapp user=replicator password=...'\n  PUBLICATION my_pub;\n\n-- Monitor replication lag\nSELECT\n  slot_name,\n  pg_size_pretty(pg_wal_lsn_diff(\n    pg_current_wal_lsn(), confirmed_flush_lsn\n  )) AS lag\nFROM pg_replication_slots;</pre><h4>Use cases:</h4><ul><li>Zero-downtime major version upgrades</li><li>Replicating specific tables to a reporting replica</li><li>Feeding changes into Kafka via Debezium (CDC)</li><li>Multi-tenant data routing</li></ul>"
-      },
-      {
-        "q": "How do you implement full-text search in PostgreSQL?",
-        "a": "<pre>-- tsvector: preprocessed document representation\n-- tsquery: search query\n\n-- Add a generated column for search (auto-updated)\nALTER TABLE articles\n  ADD COLUMN search_vector TSVECTOR\n  GENERATED ALWAYS AS (\n    setweight(to_tsvector('english', coalesce(title, '')), 'A') ||\n    setweight(to_tsvector('english', coalesce(body,  '')), 'B')\n  ) STORED;\n\n-- GIN index on the vector\nCREATE INDEX idx_articles_fts ON articles USING GIN(search_vector);\n\n-- Search query\nSELECT\n  id, title,\n  ts_rank(search_vector, query) AS rank,\n  ts_headline('english', body, query,\n    'MaxWords=35, MinWords=15') AS snippet\nFROM articles,\n     to_tsquery('english', 'node &amp; javascript &amp; !java') AS query\nWHERE search_vector @@ query\nORDER BY rank DESC\nLIMIT 20;\n\n-- Phrase search (PostgreSQL 9.6+)\nSELECT * FROM articles\nWHERE search_vector @@ phraseto_tsquery('english', 'event driven architecture');</pre><p>For advanced needs (fuzzy matching, typo tolerance, multi-language), consider <strong>pg_trgm</strong> (trigram similarity) or external engines like Elasticsearch.</p>"
-      },
-      {
-        "q": "What are advisory locks in PostgreSQL and when do you use them?",
-        "a": "<p>Advisory locks are application-level locks managed manually by the application. PostgreSQL stores them but has no idea what they protect — that's entirely up to you.</p><pre>-- Session-level: held until released or session ends\nSELECT pg_try_advisory_lock(12345); -- returns true if acquired\nSELECT pg_advisory_unlock(12345);\n\n-- Transaction-level: auto-released at COMMIT/ROLLBACK\nBEGIN;\nSELECT pg_try_advisory_xact_lock(hashtext('process_job_' || job_id::text))\nFROM jobs WHERE id = 99;\n-- if false, another worker holds it — skip this job\nCOMMIT;\n\n-- Practical use: distributed job locking\nSELECT pg_try_advisory_xact_lock(id)\nFROM jobs\nWHERE status = 'pending'\n  AND pg_try_advisory_xact_lock(id)  -- skip locked rows\nORDER BY created_at\nLIMIT 1\nFOR UPDATE SKIP LOCKED; -- combine with SKIP LOCKED for best results</pre><p><strong>Use cases:</strong> ensuring only one worker processes a job, distributed cron-like leader election, preventing duplicate email sends across multiple app instances.</p>"
-      }
-    ]
-  },
-  {
-    "cat": "21. PostgreSQL — Transactions & Locking",
-    "items": [
-      {
-        "q": "What are the different lock types in PostgreSQL?",
-        "a": "<p>PostgreSQL has table-level and row-level locks. Understanding them prevents deadlocks and performance issues.</p><h4>Table-level locks (from least to most restrictive):</h4><ul><li><code>ACCESS SHARE</code> — SELECT; compatible with everything except ACCESS EXCLUSIVE</li><li><code>ROW SHARE</code> — SELECT FOR UPDATE/SHARE</li><li><code>ROW EXCLUSIVE</code> — INSERT/UPDATE/DELETE</li><li><code>SHARE UPDATE EXCLUSIVE</code> — VACUUM, CREATE INDEX CONCURRENTLY</li><li><code>SHARE</code> — CREATE INDEX (non-concurrent)</li><li><code>EXCLUSIVE</code> — rare; blocks most writes</li><li><code>ACCESS EXCLUSIVE</code> — ALTER TABLE, DROP, TRUNCATE; blocks everything including SELECT</li></ul><pre>-- Check current locks and what's blocking what\nSELECT\n  blocked.pid, blocked.query,\n  blocking.pid AS blocking_pid,\n  blocking.query AS blocking_query\nFROM pg_stat_activity blocked\nJOIN pg_stat_activity blocking\n  ON blocking.pid = ANY(pg_blocking_pids(blocked.pid))\nWHERE blocked.cardinality(pg_blocking_pids(blocked.pid)) &gt; 0;\n\n-- Kill a blocking query\nSELECT pg_terminate_backend(pid);</pre>"
-      },
-      {
-        "q": "What is SELECT FOR UPDATE and SELECT FOR SHARE?",
-        "a": "<p>These are row-level lock clauses that acquire locks on selected rows within a transaction, preventing other transactions from modifying them until you commit.</p><pre>-- FOR UPDATE: lock selected rows for modification\n-- Other transactions' SELECT FOR UPDATE will WAIT (or skip with SKIP LOCKED)\nBEGIN;\nSELECT * FROM accounts WHERE id = 1 FOR UPDATE;\n-- Nobody else can UPDATE/DELETE this row until we COMMIT\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nCOMMIT;\n\n-- FOR SHARE: lock for reading; blocks updates but not other reads\nSELECT * FROM orders WHERE id = 1 FOR SHARE;\n\n-- SKIP LOCKED: non-blocking; skips rows already locked\n-- Perfect for job queues (multiple workers, no contention)\nSELECT * FROM jobs\nWHERE status = 'pending'\nORDER BY created_at\nLIMIT 1\nFOR UPDATE SKIP LOCKED;\n\n-- NOWAIT: raise error immediately instead of waiting\nSELECT * FROM accounts WHERE id = 1 FOR UPDATE NOWAIT;</pre>"
-      },
-      {
-        "q": "What causes deadlocks in PostgreSQL and how do you prevent them?",
-        "a": "<p>A deadlock occurs when two transactions each hold a lock the other needs, causing them to wait forever. PostgreSQL detects and breaks deadlocks automatically by aborting one transaction.</p><pre>-- Classic deadlock scenario:\n-- Tx1: locks row A, then tries to lock row B\n-- Tx2: locks row B, then tries to lock row A\n\n-- PREVENTION: always acquire locks in the same order\n-- Sort IDs before locking:\nBEGIN;\n-- Always lock lower ID first\nSELECT * FROM accounts WHERE id IN (1, 2) ORDER BY id FOR UPDATE;\nUPDATE accounts SET balance = balance - 100 WHERE id = 1;\nUPDATE accounts SET balance = balance + 100 WHERE id = 2;\nCOMMIT;\n\n-- Lock multiple rows at once to reduce window\nSELECT * FROM accounts\nWHERE id = ANY(ARRAY[1,2,3]::bigint[])\nORDER BY id\nFOR UPDATE;</pre><h4>Other prevention strategies:</h4><ul><li>Keep transactions short — acquire and release locks quickly</li><li>Avoid user input inside transactions</li><li>Use <code>SKIP LOCKED</code> for queue patterns</li><li>Monitor with <code>pg_stat_activity</code> and <code>pg_locks</code></li></ul><pre>-- Log deadlocks (postgresql.conf)\ndeadlock_timeout = 1s\nlog_lock_waits = on</pre>"
-      },
-      {
-        "q": "What is optimistic locking and how do you implement it in PostgreSQL?",
-        "a": "<p>Optimistic locking assumes conflicts are rare. Instead of holding a lock, you detect conflicts at commit time using a version column.</p><pre>-- Add version column\nALTER TABLE products ADD COLUMN version INT NOT NULL DEFAULT 1;\n\n-- Read the version\nSELECT id, name, price, version FROM products WHERE id = 42;\n-- Returns: { id: 42, price: 99.99, version: 5 }\n\n-- Update only if version hasn't changed\nUPDATE products\nSET price = 89.99, version = version + 1\nWHERE id = 42 AND version = 5; -- optimistic check\n-- If another transaction already updated it, version is now 6\n-- This UPDATE affects 0 rows -- detect in application!\n\n-- Node.js example\nconst result = await pool.query(\n  'UPDATE products SET price=$1, version=version+1 WHERE id=$2 AND version=$3',\n  [89.99, 42, 5]\n);\nif (result.rowCount === 0) {\n  throw new Error('Conflict: product was modified by another transaction');\n  // Application should retry\n}</pre><p>Optimistic locking scales better than pessimistic (<code>FOR UPDATE</code>) in read-heavy scenarios because readers never block writers and vice versa.</p>"
-      },
-      {
-        "q": "How do you implement a job queue using PostgreSQL (SKIP LOCKED pattern)?",
-        "a": "<pre>-- Job table\nCREATE TABLE job_queue (\n  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  type        TEXT NOT NULL,\n  payload     JSONB NOT NULL,\n  status      TEXT NOT NULL DEFAULT 'pending'\n                CHECK (status IN ('pending','processing','done','failed')),\n  attempts    INT NOT NULL DEFAULT 0,\n  max_attempts INT NOT NULL DEFAULT 3,\n  run_at      TIMESTAMPTZ NOT NULL DEFAULT now(),\n  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()\n);\nCREATE INDEX idx_jobs_dequeue\n  ON job_queue(run_at, id)\n  WHERE status = 'pending';\n\n-- Dequeue function — atomic, safe for multiple workers\nCREATE OR REPLACE FUNCTION dequeue_job()\nRETURNS job_queue LANGUAGE plpgsql AS $$\nDECLARE job job_queue;\nBEGIN\n  SELECT * INTO job FROM job_queue\n  WHERE status = 'pending' AND run_at &lt;= now()\n  ORDER BY run_at, id\n  LIMIT 1\n  FOR UPDATE SKIP LOCKED;\n\n  IF NOT FOUND THEN RETURN NULL; END IF;\n\n  UPDATE job_queue\n  SET status = 'processing', attempts = attempts + 1\n  WHERE id = job.id;\n\n  RETURN job;\nEND;\n$$;</pre><p>This pattern works well for &lt;1000 jobs/sec. For higher throughput, switch to Redis-backed queues like BullMQ.</p>"
-      }
-    ]
-  },
-  {
-    "cat": "22. PostgreSQL — Administration & Operations",
-    "items": [
-      {
-        "q": "How do you configure connection pooling for PostgreSQL in production?",
-        "a": "<p>PostgreSQL creates an OS process per connection (~5-10MB RAM each). With hundreds of Node.js instances, you can exhaust connections quickly. Use a pooler.</p><h4>PgBouncer (most common):</h4><ul><li><strong>Session mode</strong> — one server connection per client; no query limitations</li><li><strong>Transaction mode</strong> — server connection held only during a transaction; most efficient; incompatible with SET, LISTEN, prepared statements</li><li><strong>Statement mode</strong> — one connection per statement; very restrictive</li></ul><pre>; pgbouncer.ini\n[databases]\nmyapp = host=postgres-primary port=5432 dbname=myapp\n\n[pgbouncer]\nlisten_port = 5432\npool_mode = transaction\nmax_client_conn = 1000\ndefault_pool_size = 25   ; server connections per DB/user pair\nmin_pool_size = 5\nreserve_pool_size = 5\nreserve_pool_timeout = 3</pre><p><strong>Modern alternative:</strong> <strong>pgcat</strong> (Rust-based, supports load balancing across replicas natively) or RDS Proxy/AlloyDB Proxy for managed databases.</p>"
-      },
-      {
-        "q": "What are the key PostgreSQL configuration parameters you should tune?",
-        "a": "<pre>-- postgresql.conf — most impactful settings\n\n-- Memory\nshared_buffers = '4GB'          -- ~25% of RAM; PostgreSQL's main cache\neffective_cache_size = '12GB'   -- ~75% of RAM; planner hint only, no allocation\nwork_mem = '64MB'               -- per sort/hash per query; set conservatively\nmaintenance_work_mem = '1GB'    -- for VACUUM, CREATE INDEX, etc.\n\n-- WAL\nwal_level = replica             -- minimum for replication\nmax_wal_size = '4GB'            -- before forced checkpoint\ncheckpoint_completion_target = 0.9  -- spread checkpoint I/O\n\n-- Connections\nmax_connections = 200           -- keep low; use PgBouncer\n\n-- Query planner\nrandom_page_cost = 1.1          -- for SSDs (default 4.0 is for spinning disk)\neffective_io_concurrency = 200  -- for SSDs\n\n-- Logging\nlog_min_duration_statement = 500 -- log slow queries &gt;500ms\nlog_checkpoints = on\nlog_connections = off            -- noisy on high-connection systems\nauto_explain.log_min_duration = 1000 -- auto EXPLAIN for slow queries</pre>"
-      },
-      {
-        "q": "How do you perform zero-downtime schema migrations in PostgreSQL?",
-        "a": "<h4>Safe operations (non-blocking):</h4><ul><li>Adding a nullable column without DEFAULT (instant)</li><li>Adding an index <code>CONCURRENTLY</code></li><li>Adding a constraint <code>NOT VALID</code> then <code>VALIDATE CONSTRAINT</code> separately</li><li>Renaming a column only if no live queries reference it</li></ul><h4>Dangerous operations (take ACCESS EXCLUSIVE lock):</h4><ul><li>Adding a column WITH DEFAULT (rewrites table in PG &lt;11)</li><li><code>ALTER COLUMN TYPE</code></li><li>Adding a NOT NULL constraint (full table scan)</li><li>CREATE INDEX (non-concurrent)</li></ul><pre>-- Safe: add nullable column first, backfill, then add NOT NULL\nALTER TABLE users ADD COLUMN tier TEXT; -- fast, no lock\nUPDATE users SET tier = 'free' WHERE tier IS NULL; -- backfill in batches\nALTER TABLE users ALTER COLUMN tier SET DEFAULT 'free';\nALTER TABLE users ALTER COLUMN tier SET NOT NULL; -- validate then lock\n\n-- Safe index creation\nCREATE INDEX CONCURRENTLY idx_users_tier ON users(tier);\n-- Takes longer but doesn't block reads/writes\n\n-- Safe FK: add constraint as NOT VALID first\nALTER TABLE orders ADD CONSTRAINT fk_user\n  FOREIGN KEY (user_id) REFERENCES users(id) NOT VALID;\nALTER TABLE orders VALIDATE CONSTRAINT fk_user; -- ShareUpdateExclusive only</pre>"
-      },
-      {
-        "q": "How do you back up and restore a PostgreSQL database?",
-        "a": "<pre>-- pg_dump: logical backup (SQL or custom format)\npg_dump -U postgres -d myapp -F c -f myapp.dump\n# -F c = custom format (compressed, parallel restore)\n# -F p = plain SQL\n# -F d = directory (best for parallel)\n\n-- pg_dumpall: dump all databases + global objects (roles, tablespaces)\npg_dumpall -U postgres &gt; all_databases.sql\n\n-- Restore\npg_restore -U postgres -d myapp -j 4 myapp.dump\n# -j 4 = 4 parallel workers\n\n-- pg_basebackup: physical backup for PITR (point-in-time recovery)\npg_basebackup -h localhost -U replicator -D /backups/base \\\n  -P -Xs -z -Z 5\n# -Xs = stream WAL during backup\n# -z -Z 5 = gzip compression level 5\n\n-- WAL archiving for PITR (postgresql.conf)\narchive_mode = on\narchive_command = 'aws s3 cp %p s3://my-backups/wal/%f'\n\n-- Restore to point in time\n# Copy base backup, create recovery.conf / recovery signal file\necho \"restore_command = 'aws s3 cp s3://my-backups/wal/%f %p'\" &gt;&gt; postgresql.conf\necho \"recovery_target_time = '2024-03-15 14:30:00'\" &gt;&gt; postgresql.conf\ntouch recovery.signal\n# Start PostgreSQL — it will replay WAL to target time</pre>"
-      },
-      {
-        "q": "How do you monitor PostgreSQL performance in production?",
-        "a": "<pre>-- Key monitoring queries\n\n-- 1. Cache hit ratio (target &gt; 99%)\nSELECT\n  sum(heap_blks_hit) / (sum(heap_blks_hit) + sum(heap_blks_read)) AS ratio\nFROM pg_statio_user_tables;\n\n-- 2. Index usage (indexes with 0 scans can be dropped)\nSELECT schemaname, tablename, indexname, idx_scan\nFROM pg_stat_user_indexes\nWHERE idx_scan = 0 AND indexname NOT LIKE 'pg_%'\nORDER BY schemaname, tablename;\n\n-- 3. Table bloat\nSELECT relname, n_dead_tup,\n       n_dead_tup * 100 / NULLIF(n_live_tup + n_dead_tup, 0) AS dead_pct\nFROM pg_stat_user_tables\nWHERE n_dead_tup &gt; 10000\nORDER BY dead_pct DESC;\n\n-- 4. Long-running transactions (can block VACUUM and DDL)\nSELECT pid, now() - xact_start AS age, query, state\nFROM pg_stat_activity\nWHERE xact_start IS NOT NULL\n  AND now() - xact_start &gt; interval '5 minutes'\nORDER BY age DESC;\n\n-- 5. Replication lag\nSELECT\n  client_addr,\n  pg_size_pretty(pg_wal_lsn_diff(\n    pg_current_wal_lsn(), sent_lsn)) AS send_lag,\n  pg_size_pretty(pg_wal_lsn_diff(\n    sent_lsn, replay_lsn)) AS replay_lag\nFROM pg_stat_replication;</pre><p>Tools: <strong>pgBadger</strong> (log analysis), <strong>pganalyze</strong> (SaaS), <strong>Prometheus postgres_exporter</strong> + Grafana, <strong>Datadog</strong>, <strong>pgAdmin</strong>.</p>"
-      }
-    ]
+  /* ── Topic definitions ───────────────────────────── */
+  var TOPICS = [
+    { id: 'nodejs',         label: 'Node.js',          icon: '⬡', file: 'questions/nodejs.json'         },
+    { id: 'postgresql',     label: 'PostgreSQL',        icon: '🐘', file: 'questions/postgres.json'       },
+    { id: 'designPatterns', label: 'Design Patterns',  icon: '◈', file: 'questions/designPatterns.json'  },
+    { id: 'algorithms',     label: 'Algorithms & DS',  icon: '⟨⟩', file: 'questions/algorithms.json'      }
+  ];
+
+  var grouped = {};   // { topicId: [ category, … ] }
+
+  /* ── Read state — persisted in localStorage ──────── */
+  var LS_KEY = 'interviewKit_read';
+
+  function getReadState() {
+    try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; }
+    catch (e) { return {}; }
   }
 
-];
-
-  /* ── DOM refs ── */
-  var rootEl   = document.getElementById('root');
-  var loadEl   = document.getElementById('loading');
-  var errorEl  = document.getElementById('error-msg');
-  var totalEl  = document.getElementById('totalQ');
-  var openEl   = document.getElementById('openQ');
-  var catsEl   = document.getElementById('catCount');
-  var searchEl = document.getElementById('search');
-  var progEl   = document.getElementById('prog');
-
-  /* ── Boot ── */
-  init();
-
-  function init() {
-    hideLoading();
-    renderAll(QA);
-    bindControls();
+  function setRead(id, value) {
+    var state = getReadState();
+    if (value) { state[id] = true; }
+    else        { delete state[id]; }
+    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+    catch (e) {}
   }
 
-  /* ── Render ── */
-  function renderAll(data) {
-    var idx = 0;
-    rootEl.innerHTML = '';
+  function isRead(id) {
+    return !!getReadState()[id];
+  }
 
-    data.forEach(function (section) {
-      var catEl = document.createElement('div');
-      catEl.className = 'category';
+  /* ── Bootstrap — load all topic files in parallel ── */
+  Promise.all(
+    TOPICS.map(function (t) {
+      return fetch('./' + t.file)
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status + ' loading ' + t.file);
+          return r.json();
+        })
+        .then(function (cats) {
+          grouped[t.id] = cats;
+        });
+    })
+  )
+  .then(function () {
+    buildSidebar();
+    setupSidebarToggle();
+    setupMobileMenu();
+    handleRoute();
+    window.addEventListener('hashchange', handleRoute);
+  })
+  .catch(function (err) {
+    document.getElementById('loading').classList.add('hidden');
+    var el = document.getElementById('error-msg');
+    el.style.display = 'block';
+    el.innerHTML =
+      '<strong>Could not load question files</strong><br><br>' +
+      err.message + '<br><br>' +
+      'Make sure you are running a local HTTP server, e.g.:<br>' +
+      '<code>npx serve .</code> &nbsp;or&nbsp; <code>python3 -m http.server 8080</code>';
+  });
 
-      var titleEl = document.createElement('div');
-      titleEl.className = 'cat-title';
-      titleEl.textContent = section.cat;
-      catEl.appendChild(titleEl);
+  /* ── Build sidebar nav ───────────────────────────── */
+  function buildSidebar() {
+    var nav  = document.getElementById('nav-topics');
+    var allQ = 0;
+    var allC = 0;
+    nav.innerHTML = '';
 
-      section.items.forEach(function (item) {
-        idx++;
-        catEl.appendChild(buildItem(item, idx));
-      });
+    TOPICS.forEach(function (t) {
+      var cats  = grouped[t.id] || [];
+      var total = cats.reduce(function (s, c) { return s + c.items.length; }, 0);
+      allQ += total;
+      allC += cats.length;
 
-      rootEl.appendChild(catEl);
+      var a = document.createElement('a');
+      a.href          = '#' + t.id;
+      a.className     = 'nav-item';
+      a.dataset.topic = t.id;
+      a.innerHTML =
+        '<span class="nav-icon">'  + t.icon  + '</span>' +
+        '<span class="nav-label">' + t.label + '</span>' +
+        '<span class="nav-count">' + total   + '</span>';
+      nav.appendChild(a);
     });
 
-    totalEl.textContent = idx;
-    catsEl.textContent  = data.length;
-    updateOpenCount();
+    document.getElementById('totalQ').textContent  = allQ;
+    document.getElementById('catCount').textContent = allC;
   }
 
-  function buildItem(item, num) {
-    var numStr = num < 10 ? '0' + num : String(num);
+  /* ── Sidebar collapse toggle ─────────────────────── */
+  function setupSidebarToggle() {
+    document.getElementById('sidebar-toggle').addEventListener('click', function () {
+      document.body.classList.toggle('sidebar-collapsed');
+    });
+  }
 
+  /* ── Mobile menu ─────────────────────────────────── */
+  function setupMobileMenu() {
+    document.getElementById('mobile-menu-btn').addEventListener('click', function () {
+      document.body.classList.toggle('mobile-sidebar-open');
+    });
+    document.getElementById('sidebar-overlay').addEventListener('click', function () {
+      document.body.classList.remove('mobile-sidebar-open');
+    });
+    document.getElementById('nav-topics').addEventListener('click', function () {
+      document.body.classList.remove('mobile-sidebar-open');
+    });
+  }
+
+  /* ── Routing ─────────────────────────────────────── */
+  function handleRoute() {
+    var hash    = location.hash.replace('#', '');
+    var topicId = TOPICS.find(function (t) { return t.id === hash; })
+                    ? hash
+                    : TOPICS[0].id;
+    if (!location.hash || location.hash === '#') {
+      history.replaceState(null, '', '#' + topicId);
+    }
+    renderTopic(topicId);
+    updateSidebarActive(topicId);
+  }
+
+  function updateSidebarActive(topicId) {
+    document.querySelectorAll('.nav-item').forEach(function (a) {
+      a.classList.toggle('active', a.dataset.topic === topicId);
+    });
+  }
+
+  /* ── Render a topic page ─────────────────────────── */
+  function renderTopic(topicId) {
+    var topic = TOPICS.find(function (t) { return t.id === topicId; });
+    var cats  = grouped[topicId] || [];
+    var qCount = cats.reduce(function (s, c) { return s + c.items.length; }, 0);
+
+    document.getElementById('topic-title').textContent    = topic ? topic.label : topicId;
+    document.getElementById('topic-subtitle').textContent =
+      '// Senior Developer \u00b7 ' + cats.length + ' sections \u00b7 ' + qCount + ' questions';
+
+    document.getElementById('loading').classList.add('hidden');
+    document.getElementById('error-msg').style.display = 'none';
+
+    var root = document.getElementById('root');
+    root.innerHTML = '';
+    document.getElementById('openQ').textContent = '0';
+
+    cats.forEach(function (cat) {
+      root.appendChild(buildCategory(cat));
+    });
+
+    document.getElementById('search').value = '';
+    setupSearch();
+    setupControls();
+    updateProgress();
+    updateReadCount();
+    window.scrollTo({ top: 0 });
+  }
+
+  /* ── Strip leading "N. " from category name ─────── */
+  function stripNum(str) {
+    return str.replace(/^\d+\.\s*/, '');
+  }
+
+  /* ── Build category DOM ──────────────────────────── */
+  function buildCategory(cat) {
+    var div = document.createElement('div');
+    div.className = 'category';
+
+    var title = document.createElement('div');
+    title.className   = 'cat-title';
+    title.textContent = stripNum(cat.cat);
+    div.appendChild(title);
+
+    cat.items.forEach(function (item, idx) {
+      div.appendChild(buildQA(item, idx + 1));
+    });
+
+    return div;
+  }
+
+  /* ── Build a single Q&A accordion item ──────────── */
+  function buildQA(item, num) {
     var el = document.createElement('div');
     el.className = 'qa-item';
-    el.setAttribute('data-q', item.q.toLowerCase());
+    if (item.id && isRead(item.id)) {
+      el.classList.add('read');
+    }
 
-    var qDiv = document.createElement('div');
-    qDiv.className = 'qa-q';
-    qDiv.setAttribute('role', 'button');
-    qDiv.setAttribute('tabindex', '0');
-    qDiv.setAttribute('aria-expanded', 'false');
-    qDiv.innerHTML =
-      '<div class="q-num">' + numStr + '</div>' +
-      '<div class="q-text">' + escapeHTML(item.q) + '</div>' +
-      '<div class="chevron">&#9660;</div>';
+    var numStr = num < 10 ? '0' + num : '' + num;
 
-    var ansDiv = document.createElement('div');
-    ansDiv.className = 'qa-ans';
-    var innerDiv = document.createElement('div');
-    innerDiv.className = 'qa-ans-inner';
-    innerDiv.innerHTML = item.a; // trusted HTML from our own JSON
-    ansDiv.appendChild(innerDiv);
+    el.innerHTML =
+      '<div class="qa-q">' +
+        '<span class="q-num">'  + numStr             + '</span>' +
+        '<span class="q-text">' + escapeHtml(item.q) + '</span>' +
+        (item.id
+          ? '<button class="read-btn" title="Mark as read" data-id="' + item.id + '">' +
+              '<span class="read-icon">&#10003;</span>' +
+            '</button>'
+          : '') +
+        '<span class="chevron">&#9660;</span>' +
+      '</div>' +
+      '<div class="qa-ans">' +
+        '<div class="qa-ans-inner">' + item.a + '</div>' +
+      '</div>';
 
-    el.appendChild(qDiv);
-    el.appendChild(ansDiv);
-
-    qDiv.addEventListener('click', function () { toggle(el); });
-    qDiv.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(el); }
+    /* Accordion toggle — entire row except the read button */
+    el.querySelector('.qa-q').addEventListener('click', function () {
+      el.classList.toggle('open');
+      updateOpenCount();
+      updateProgress();
     });
+
+    /* Read toggle — stops propagation so accordion doesn't fire */
+    if (item.id) {
+      el.querySelector('.read-btn').addEventListener('click', function (e) {
+        e.stopPropagation();
+        var nowRead = !el.classList.contains('read');
+        el.classList.toggle('read', nowRead);
+        setRead(item.id, nowRead);
+        updateReadCount();
+      });
+    }
 
     return el;
   }
 
-  /* ── Toggle ── */
-  function toggle(el) {
-    var open = el.classList.toggle('open');
-    el.querySelector('.qa-q').setAttribute('aria-expanded', String(open));
-    updateOpenCount();
-  }
-
-  function updateOpenCount() {
-    openEl.textContent = document.querySelectorAll('.qa-item.open').length;
-  }
-
-  /* ── Controls ── */
-  function expandAll() {
-    document.querySelectorAll('.qa-item:not(.hidden)').forEach(function (el) {
-      el.classList.add('open');
-      el.querySelector('.qa-q').setAttribute('aria-expanded', 'true');
-    });
-    updateOpenCount();
-  }
-
-  function collapseAll() {
-    document.querySelectorAll('.qa-item').forEach(function (el) {
-      el.classList.remove('open');
-      el.querySelector('.qa-q').setAttribute('aria-expanded', 'false');
-    });
-    updateOpenCount();
-  }
-
-  /* ── Search ── */
-  function onSearch() {
-    var q = searchEl.value.toLowerCase().trim();
-    document.querySelectorAll('.qa-item').forEach(function (el) {
-      el.classList.toggle('hidden', !!q && el.getAttribute('data-q').indexOf(q) === -1);
-    });
-    document.querySelectorAll('.category').forEach(function (cat) {
-      var any = Array.from(cat.querySelectorAll('.qa-item'))
-        .some(function (el) { return !el.classList.contains('hidden'); });
-      cat.classList.toggle('hidden', !any);
-    });
-  }
-
-  /* ── Scroll progress ── */
-  function onScroll() {
-    var max = document.body.scrollHeight - window.innerHeight;
-    progEl.style.width = (max > 0 ? (window.scrollY / max) * 100 : 0) + '%';
-  }
-
-  /* ── Wire events ── */
-  function bindControls() {
-    document.getElementById('btn-expand').addEventListener('click', expandAll);
-    document.getElementById('btn-collapse').addEventListener('click', collapseAll);
-    searchEl.addEventListener('input', onSearch);
-    window.addEventListener('scroll', onScroll, { passive: true });
-  }
-
-  /* ── Helpers ── */
-  function hideLoading() {
-    if (loadEl) loadEl.style.display = 'none';
-  }
-
-  function escapeHTML(str) {
-    return String(str)
+  function escapeHtml(str) {
+    return str
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
   }
 
-})();
+  /* ── Search ──────────────────────────────────────── */
+  function setupSearch() {
+    var input = document.getElementById('search');
+    var fresh = input.cloneNode(true);
+    input.parentNode.replaceChild(fresh, input);
+    fresh.addEventListener('input', function () {
+      filterItems(fresh.value.trim().toLowerCase());
+    });
+  }
+
+  function filterItems(query) {
+    var anyVisible = false;
+
+    document.querySelectorAll('.category').forEach(function (cat) {
+      var catVis = false;
+      cat.querySelectorAll('.qa-item').forEach(function (item) {
+        var show = !query || item.textContent.toLowerCase().includes(query);
+        item.classList.toggle('hidden', !show);
+        if (show) catVis = true;
+      });
+      cat.classList.toggle('hidden', !catVis);
+      if (catVis) anyVisible = true;
+    });
+
+    var noRes = document.getElementById('no-results');
+    if (!anyVisible && query) {
+      if (!noRes) {
+        noRes = document.createElement('div');
+        noRes.id        = 'no-results';
+        noRes.className = 'no-results';
+        noRes.textContent = 'No questions match "' + query + '"';
+        document.getElementById('root').appendChild(noRes);
+      }
+    } else if (noRes) {
+      noRes.remove();
+    }
+  }
+
+  /* ── Expand / Collapse all ───────────────────────── */
+  function setupControls() {
+    var btnExp = document.getElementById('btn-expand');
+    var btnCol = document.getElementById('btn-collapse');
+
+    var freshExp = btnExp.cloneNode(true);
+    var freshCol = btnCol.cloneNode(true);
+    btnExp.parentNode.replaceChild(freshExp, btnExp);
+    btnCol.parentNode.replaceChild(freshCol, btnCol);
+
+    freshExp.addEventListener('click', function () {
+      document.querySelectorAll('.qa-item:not(.hidden)').forEach(function (el) { el.classList.add('open'); });
+      updateOpenCount();
+      updateProgress();
+    });
+
+    freshCol.addEventListener('click', function () {
+      document.querySelectorAll('.qa-item').forEach(function (el) { el.classList.remove('open'); });
+      updateOpenCount();
+      updateProgress();
+    });
+  }
+
+  /* ── Stats & progress bar ────────────────────────── */
+  function updateOpenCount() {
+    document.getElementById('openQ').textContent = document.querySelectorAll('.qa-item.open').length;
+  }
+
+  function updateReadCount() {
+    var el = document.getElementById('readQ');
+    if (el) {
+      el.textContent = document.querySelectorAll('.qa-item.read').length;
+    }
+  }
+
+  function updateProgress() {
+    var all  = document.querySelectorAll('.qa-item').length;
+    var open = document.querySelectorAll('.qa-item.open').length;
+    document.getElementById('prog').style.width = (all ? Math.round((open / all) * 100) : 0) + '%';
+  }
+
+}());
