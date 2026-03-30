@@ -4,9 +4,13 @@
   /* ── Topic definitions ───────────────────────────── */
   var TOPICS = [
     { id: 'nodejs',         label: 'Node.js',          icon: '⬡', file: 'questions/nodejs.json'         },
+    { id: 'typescript',     label: 'TypeScript',        icon: '⟦⟧', file: 'questions/typescript.json'    },
+    { id: 'nestjs',         label: 'NestJS',            icon: '⬡⬡', file: 'questions/nestjs.json'         },
     { id: 'postgresql',     label: 'PostgreSQL',        icon: '🐘', file: 'questions/postgres.json'       },
     { id: 'designPatterns', label: 'Design Patterns',  icon: '◈', file: 'questions/designPatterns.json'  },
-    { id: 'algorithms',     label: 'Algorithms & DS',  icon: '⟨⟩', file: 'questions/algorithms.json'      }
+    { id: 'algorithms',     label: 'Algorithms & DS',  icon: '⟨⟩', file: 'questions/algorithms.json'      },
+    { id: 'principles',     label: 'Code Principles',  icon: '◎',  file: 'questions/principles.json'      },
+    { id: 'infra',          label: 'Infrastructure',   icon: '⬢',  file: 'questions/infra.json'           }
   ];
 
   var grouped = {};   // { topicId: [ category, … ] }
@@ -220,6 +224,7 @@
         el.classList.toggle('read', nowRead);
         setRead(item.id, nowRead);
         updateReadCount();
+        updateProgress();
       });
     }
 
@@ -309,8 +314,8 @@
 
   function updateProgress() {
     var all  = document.querySelectorAll('.qa-item').length;
-    var open = document.querySelectorAll('.qa-item.open').length;
-    document.getElementById('prog').style.width = (all ? Math.round((open / all) * 100) : 0) + '%';
+    var read = document.querySelectorAll('.qa-item.read').length;
+    document.getElementById('prog').style.width = (all ? Math.round((read / all) * 100) : 0) + '%';
   }
 
 }());

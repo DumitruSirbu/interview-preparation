@@ -1,0 +1,192 @@
+[
+  {
+    "cat": "1. SOLID Principles",
+    "items": [
+      {
+        "id": "principles_001",
+        "q": "What is SOLID and why does it matter?",
+        "a": "<p>SOLID is an acronym for five object-oriented design principles introduced by Robert C. Martin. They guide developers toward code that is easier to understand, extend, and maintain.</p><ul><li><strong>S</strong> — Single Responsibility Principle</li><li><strong>O</strong> — Open/Closed Principle</li><li><strong>L</strong> — Liskov Substitution Principle</li><li><strong>I</strong> — Interface Segregation Principle</li><li><strong>D</strong> — Dependency Inversion Principle</li></ul><p>Together they reduce coupling, increase cohesion, and make systems resilient to change. Violating them often leads to the classic &ldquo;big ball of mud&rdquo; — code that is fragile, rigid, and hard to test.</p>"
+      },
+      {
+        "id": "principles_002",
+        "q": "Single Responsibility Principle (SRP) — what does it mean in practice?",
+        "a": "<p>A class (or module/function) should have <strong>one reason to change</strong> — meaning it should encapsulate only one concern or responsibility.</p><h4>Bad example</h4><pre>class UserService {\n  saveUser(user) { /* DB logic */ }\n  sendWelcomeEmail(user) { /* SMTP logic */ }\n  generateReport(users) { /* PDF logic */ }\n}</pre><h4>Good example</h4><pre>class UserRepository  { saveUser(user) { ... } }\nclass EmailService    { sendWelcomeEmail(user) { ... } }\nclass ReportGenerator { generateReport(users) { ... } }</pre><p><strong>Practical rule:</strong> if you need &ldquo;and&rdquo; to describe what a class does, it likely violates SRP. Separate classes are independently testable, deployable, and replaceable.</p>"
+      },
+      {
+        "id": "principles_003",
+        "q": "Open/Closed Principle (OCP) — how do you apply it?",
+        "a": "<p>Software entities should be <strong>open for extension, closed for modification</strong>. Adding new behaviour should not require editing existing, tested code.</p><h4>Pattern: Strategy / polymorphism</h4><pre>// Closed — no if/switch chains to add new types\nclass PaymentProcessor {\n  process(payment, strategy) {\n    return strategy.execute(payment);\n  }\n}\n\nclass StripeStrategy  { execute(p) { ... } }\nclass PayPalStrategy  { execute(p) { ... } }\nclass CryptoStrategy  { execute(p) { ... } } // new, no edits above</pre><p>Key enablers: <strong>interfaces / abstract classes</strong>, <strong>dependency injection</strong>, <strong>strategy / decorator / plugin patterns</strong>. Every new case is a new class, not a new <code>if</code>.</p>"
+      },
+      {
+        "id": "principles_004",
+        "q": "Liskov Substitution Principle (LSP) — what does it mean and when is it violated?",
+        "a": "<p>Objects of a subclass must be substitutable for objects of the parent class <strong>without altering the correctness of the program</strong>. The subtype must honour the contract (behaviour) of the supertype.</p><h4>Classic violation — Square extends Rectangle</h4><pre>class Rectangle {\n  setWidth(w)  { this.w = w; }\n  setHeight(h) { this.h = h; }\n  area() { return this.w * this.h; }\n}\nclass Square extends Rectangle {\n  setWidth(w)  { this.w = this.h = w; } // breaks Rectangle contract\n  setHeight(h) { this.w = this.h = h; }\n}</pre><p>Code that expects a <code>Rectangle</code> and calls <code>setWidth(5); setHeight(3);</code> will get <code>area() === 9</code> instead of <code>15</code> — a surprise.</p><p><strong>Fix:</strong> favour composition over inheritance, or use separate interfaces. LSP violations are a signal that the inheritance hierarchy is wrong.</p>"
+      },
+      {
+        "id": "principles_005",
+        "q": "Interface Segregation Principle (ISP) — why are fat interfaces harmful?",
+        "a": "<p>Clients should not be forced to depend on interfaces they do not use. Large, monolithic interfaces create unnecessary coupling.</p><h4>Bad — fat interface</h4><pre>interface Worker {\n  work(): void;\n  eat(): void;   // robots do not eat\n  sleep(): void; // robots do not sleep\n}</pre><h4>Good — segregated interfaces</h4><pre>interface Workable  { work(): void; }\ninterface Feedable  { eat(): void; }\ninterface Restable  { sleep(): void; }\n\nclass Human  implements Workable, Feedable, Restable { ... }\nclass Robot  implements Workable { ... } // no forced stubs</pre><p>In JavaScript/TypeScript: prefer small, focused interfaces or types. In Node.js modules: export only what consumers need — avoid barrel re-exports of entire modules when only one function is used.</p>"
+      },
+      {
+        "id": "principles_006",
+        "q": "Dependency Inversion Principle (DIP) — how does it differ from dependency injection?",
+        "a": "<p><strong>DIP</strong> is the design principle: high-level modules should not depend on low-level modules — both should depend on <strong>abstractions</strong>. Abstractions should not depend on details; details should depend on abstractions.</p><p><strong>Dependency Injection (DI)</strong> is a technique (pattern) that implements DIP by passing dependencies in rather than creating them inside.</p><h4>Without DIP</h4><pre>class OrderService {\n  constructor() {\n    this.repo = new MySQLOrderRepo(); // hard dependency on concrete\n  }\n}</pre><h4>With DIP + DI</h4><pre>class OrderService {\n  constructor(repo) { // depends on abstraction (duck-typed interface)\n    this.repo = repo;\n  }\n}\nconst svc = new OrderService(new MySQLOrderRepo());\nconst svc2 = new OrderService(new InMemoryOrderRepo()); // for tests</pre><p>DIP makes systems testable in isolation and allows swapping implementations (DB engine, external API) without touching business logic.</p>"
+      }
+    ]
+  },
+  {
+    "cat": "2. DRY, KISS, YAGNI & Core Heuristics",
+    "items": [
+      {
+        "id": "principles_007",
+        "q": "DRY — Don't Repeat Yourself: what counts as duplication?",
+        "a": "<p>DRY states that <strong>every piece of knowledge must have a single, unambiguous, authoritative representation</strong> in a system. It is broader than just &ldquo;no copy-pasted code.&rdquo;</p><p>Duplication includes:</p><ul><li>Copy-pasted logic blocks</li><li>The same business rule expressed in multiple places (validation in controller AND in DB trigger)</li><li>Documentation that duplicates the code it describes</li><li>Test data factories repeated across test files</li></ul><h4>Warning — wrong DRY</h4><pre>// Two functions that look the same but represent DIFFERENT concepts\nfunction formatUserName(u) { return u.first + ' ' + u.last; }\nfunction formatAuthorName(a) { return a.first + ' ' + a.last; }\n// Merging them is premature — they will diverge independently</pre><p>DRY applies to <em>knowledge</em>, not just code shape. Identical-looking code that represents different concepts should stay separate.</p>"
+      },
+      {
+        "id": "principles_008",
+        "q": "KISS — Keep It Simple: what makes code unnecessarily complex?",
+        "a": "<p>KISS is the principle that systems work best when kept simple. Complexity should be introduced only when it solves a real problem.</p><p>Common sources of unnecessary complexity:</p><ul><li>Over-engineering for hypothetical future requirements</li><li>Abstraction layers with no current consumer</li><li>Framework/library choice driven by hype rather than need</li><li>Clever one-liners that require mental effort to parse</li><li>Deep inheritance hierarchies</li></ul><h4>Example</h4><pre>// Over-engineered\nconst result = data.reduce((acc, x) =&gt;\n  ({ ...acc, [x.id]: x.active ? transformA(x) : transformB(x) }), {});\n\n// Simple and clear\nconst result = {};\nfor (const x of data) {\n  result[x.id] = x.active ? transformA(x) : transformB(x);\n}</pre><p><strong>Rule of thumb:</strong> if a reviewer needs to pause to understand a line, it is too clever. Write for the next person, not the compiler.</p>"
+      },
+      {
+        "id": "principles_009",
+        "q": "YAGNI — You Aren't Gonna Need It: when does speculative code become harmful?",
+        "a": "<p>YAGNI states: do not implement something until it is actually needed. Speculative features carry real costs even if never used:</p><ul><li><strong>Maintenance burden</strong> — code must be read, tested, and understood</li><li><strong>API surface bloat</strong> — unused parameters and flags confuse consumers</li><li><strong>Wrong abstractions</strong> — generalising before you have two real cases usually produces the wrong abstraction</li><li><strong>Opportunity cost</strong> — time spent on unused features is time not spent on real ones</li></ul><p><strong>The rule:</strong> implement the simplest thing that satisfies today&apos;s requirement. Refactor when the second real use case arrives — that is when you understand the right abstraction.</p><p>YAGNI does not forbid <em>architecture</em> (e.g. choosing a scalable database), but it forbids writing code paths with no current caller.</p>"
+      },
+      {
+        "id": "principles_010",
+        "q": "Law of Demeter — what is it and why does it reduce coupling?",
+        "a": "<p>The Law of Demeter (LoD), also called the <strong>Principle of Least Knowledge</strong>, states: a module should only talk to its <em>immediate friends</em> and not to strangers.</p><p>A method <code>m</code> of object <code>O</code> should only call methods on:</p><ul><li><code>O</code> itself</li><li>Objects passed as arguments to <code>m</code></li><li>Objects <code>m</code> creates locally</li><li>Direct fields/properties of <code>O</code></li></ul><h4>Violation — train wreck</h4><pre>const city = user.getAddress().getCity().getName();</pre><h4>Better</h4><pre>const city = user.getCity(); // User knows its own address</pre><p>Train wrecks expose internal structure, making code brittle to refactoring. If <code>Address</code> changes, every chain breaks. LoD forces you to add methods that express <em>intent</em> rather than expose data.</p>"
+      },
+      {
+        "id": "principles_011",
+        "q": "Composition over Inheritance — when should you prefer each?",
+        "a": "<p><strong>Inheritance</strong> models an &ldquo;is-a&rdquo; relationship and shares interface + implementation. <strong>Composition</strong> models a &ldquo;has-a&rdquo; relationship and delegates behaviour.</p><p>Prefer <strong>composition</strong> when:</p><ul><li>You need to combine behaviours from multiple sources (JS has no multiple inheritance)</li><li>The &ldquo;is-a&rdquo; relationship is not truly permanent</li><li>You want to swap behaviour at runtime (strategy pattern)</li><li>You want to avoid deep, fragile inheritance trees</li></ul><p>Prefer <strong>inheritance</strong> when:</p><ul><li>The subtype truly is a specialisation of the supertype (satisfies LSP)</li><li>You want to share interface and guarantee substitutability</li></ul><h4>Composition example</h4><pre>class Logger    { log(msg) { ... } }\nclass Validator { validate(data) { ... } }\n\nclass UserService {\n  constructor() {\n    this.logger    = new Logger();\n    this.validator = new Validator();\n  }\n}</pre><p>Mixins and higher-order functions are the functional equivalents of composition in JavaScript.</p>"
+      },
+      {
+        "id": "principles_012",
+        "q": "Separation of Concerns (SoC) — how does it apply to a Node.js codebase?",
+        "a": "<p>SoC means dividing a program into distinct sections, each addressing a separate concern. Concerns that change for different reasons should live in different modules.</p><p>In a typical Node.js/Express API:</p><table><tr><th>Layer</th><th>Concern</th><th>Should NOT contain</th></tr><tr><td>Route / Controller</td><td>HTTP parsing, validation, response shaping</td><td>Business logic, SQL</td></tr><tr><td>Service</td><td>Business rules, orchestration</td><td>HTTP objects (req/res), SQL</td></tr><tr><td>Repository</td><td>Data access, query building</td><td>Business rules, HTTP</td></tr><tr><td>Model / Entity</td><td>Data shape, domain constraints</td><td>Persistence, HTTP</td></tr></table><p>When a service imports <code>req</code> or a repository imports a service, SoC is violated. A service should be testable with a plain function call — no HTTP server required.</p>"
+      }
+    ]
+  },
+  {
+    "cat": "3. Object-Oriented Principles",
+    "items": [
+      {
+        "id": "principles_013",
+        "q": "What is encapsulation and why is it more than just making fields private?",
+        "a": "<p>Encapsulation bundles data and the methods that operate on it, hiding internal state and exposing only a deliberate public interface.</p><p>It is more than access modifiers — it is about <strong>protecting invariants</strong>: ensuring an object can never be in an invalid state.</p><h4>Weak encapsulation</h4><pre>class BankAccount {\n  constructor() { this.balance = 0; } // public — anyone can set it\n}\naccount.balance = -9999; // invariant broken</pre><h4>Strong encapsulation</h4><pre>class BankAccount {\n  #balance = 0;\n  deposit(amount)  {\n    if (amount &lt;= 0) throw new Error('Invalid amount');\n    this.#balance += amount;\n  }\n  get balance() { return this.#balance; }\n}</pre><p>Benefits: implementation can change freely without breaking callers; invariants are enforced in one place; unit testing targets behaviour, not internal state.</p>"
+      },
+      {
+        "id": "principles_014",
+        "q": "What is polymorphism and what are its two main forms?",
+        "a": "<p>Polymorphism allows the same interface to be used for different underlying types, enabling code to work with objects without knowing their concrete class.</p><h4>1. Subtype polymorphism (runtime)</h4><pre>class Shape {\n  area() { throw new Error('Not implemented'); }\n}\nclass Circle    extends Shape { area() { return Math.PI * this.r ** 2; } }\nclass Rectangle extends Shape { area() { return this.w * this.h; } }\n\nfunction totalArea(shapes) {\n  return shapes.reduce((s, shape) =&gt; s + shape.area(), 0);\n  // works for any Shape subtype — no instanceof checks\n}</pre><h4>2. Duck typing (JavaScript)</h4><pre>// No inheritance needed — just implement the interface\nfunction render(widget) {\n  widget.draw(); // any object with .draw() works\n}</pre><p>Polymorphism eliminates <code>if/instanceof</code> chains that must be updated whenever a new type is added. It is the mechanism that makes OCP practical.</p>"
+      },
+      {
+        "id": "principles_015",
+        "q": "Abstraction — how do you decide the right level of abstraction?",
+        "a": "<p>Abstraction hides complexity behind a simple interface, exposing only what the caller needs to know. The right level is one that:</p><ul><li>Hides <em>how</em> something is done while expressing <em>what</em> it does</li><li>Does not leak implementation details (e.g. SQL error codes into the business layer)</li><li>Remains stable as implementation details change</li></ul><h4>Leaky abstraction</h4><pre>// Caller must know this returns a MySQLRowDataPacket\nconst row = await userRepo.findById(id);\nconsole.log(row[0].user_name); // tied to DB column name</pre><h4>Good abstraction</h4><pre>const user = await userRepo.findById(id);\nconsole.log(user.name); // domain object — DB schema is irrelevant</pre><p><strong>Rule:</strong> if a caller needs to understand what is behind the abstraction to use it correctly, the abstraction is leaking. Map to domain objects at the boundary.</p>"
+      },
+      {
+        "id": "principles_016",
+        "q": "Coupling and Cohesion — what are the goals?",
+        "a": "<p>These two metrics together describe the quality of a module&apos;s design.</p><p><strong>Cohesion</strong> — how closely the responsibilities within a module are related. <strong>High cohesion</strong> is the goal: every element of a class/module contributes to a single, well-defined purpose.</p><p><strong>Coupling</strong> — how dependent modules are on each other. <strong>Low coupling</strong> is the goal: changes to one module should not cascade to others.</p><table><tr><th></th><th>High</th><th>Low</th></tr><tr><td>Cohesion</td><td>Good — focused, easy to understand</td><td>Bad — &ldquo;utility&rdquo; grab-bag classes</td></tr><tr><td>Coupling</td><td>Bad — ripple effect, hard to test</td><td>Good — modules are replaceable</td></tr></table><p><strong>Practical signal:</strong> if testing module A requires importing modules B, C, and D, coupling is too high. If a class has 20 methods that share no data, cohesion is too low.</p>"
+      },
+      {
+        "id": "principles_017",
+        "q": "Tell, Don't Ask — how does it relate to encapsulation?",
+        "a": "<p>&ldquo;Tell, Don&apos;t Ask&rdquo; means you should <strong>tell objects what to do</strong> rather than querying their state and making decisions externally. It is a consequence of good encapsulation.</p><h4>Ask (violation)</h4><pre>if (order.getStatus() === 'pending' &amp;&amp; order.getTotal() &gt; 100) {\n  order.applyDiscount(10);\n}\n// The caller knows too much about Order internals</pre><h4>Tell (correct)</h4><pre>order.applyEligibleDiscount();\n// Order decides its own rules internally</pre><p>Asking leads to logic scattered outside the class, duplicated in every caller, and tightly coupled to the object&apos;s state model. Telling keeps decisions co-located with the data they operate on — reinforcing SRP and the Law of Demeter.</p>"
+      }
+    ]
+  },
+  {
+    "cat": "4. Functional Programming Principles",
+    "items": [
+      {
+        "id": "principles_018",
+        "q": "What is a pure function and why are pure functions easier to reason about?",
+        "a": "<p>A pure function:</p><ul><li>Returns the same output for the same input — always</li><li>Has no side effects (does not modify external state, I/O, globals)</li></ul><h4>Impure</h4><pre>let count = 0;\nfunction increment() { count++; return count; } // depends on external state</pre><h4>Pure</h4><pre>function add(a, b) { return a + b; }</pre><p>Benefits of pure functions:</p><ul><li><strong>Testable</strong> — no setup/teardown, no mocks needed</li><li><strong>Memoizable</strong> — same input always produces same output, safe to cache</li><li><strong>Parallelisable</strong> — no shared state means no race conditions</li><li><strong>Composable</strong> — can be combined freely without hidden interactions</li></ul><p>In Node.js: keep business logic in pure functions; push side effects (DB writes, HTTP calls, logging) to the edges of your system.</p>"
+      },
+      {
+        "id": "principles_019",
+        "q": "Immutability — why is mutable shared state dangerous and how do you avoid it?",
+        "a": "<p>Mutable shared state means multiple parts of a program read and write the same data. This leads to:</p><ul><li>Race conditions (even in single-threaded JS via async callbacks)</li><li>Unpredictable behaviour — bugs depend on execution order</li><li>Difficult debugging — state can be modified anywhere</li></ul><h4>Patterns for immutability in JavaScript</h4><pre>// Spread — create new objects instead of mutating\nconst updated = { ...user, name: 'Alice' };\n\n// Array methods that return new arrays\nconst filtered = items.filter(x =&gt; x.active);\nconst mapped   = items.map(x =&gt; ({ ...x, score: x.score * 2 }));\n\n// Object.freeze for shallow immutability\nconst CONFIG = Object.freeze({ maxRetries: 3, timeout: 5000 });\n\n// TypeScript readonly\ntype User = Readonly&lt;{ id: number; name: string }&gt;;</pre><p>For deep immutability at scale, libraries like <strong>Immer</strong> provide structural sharing (only changed nodes are new objects, rest are shared references).</p>"
+      },
+      {
+        "id": "principles_020",
+        "q": "Function composition and the pipeline pattern — how do they improve code structure?",
+        "a": "<p>Function composition means building complex behaviour by combining simple functions, where the output of one becomes the input of the next.</p><h4>Manual composition</h4><pre>const process = (data) =&gt; format(validate(normalise(data)));\n// Hard to read — innermost runs first</pre><h4>Pipeline (left-to-right)</h4><pre>const pipe = (...fns) =&gt; x =&gt; fns.reduce((v, f) =&gt; f(v), x);\n\nconst processUser = pipe(\n  normalise,\n  validate,\n  format,\n  saveToDb\n);\n\nprocessUser(rawInput);</pre><p>Benefits:</p><ul><li>Each step is a named, independently testable pure function</li><li>Adding/removing a step is one line</li><li>The pipeline reads like a specification</li></ul><p>Node.js streams are an async, back-pressured implementation of the pipeline pattern built into the runtime.</p>"
+      },
+      {
+        "id": "principles_021",
+        "q": "Referential transparency and why it matters for testing and caching",
+        "a": "<p>An expression is referentially transparent if it can be replaced by its evaluated result without changing the program&apos;s behaviour. It is the formal property that makes a function &ldquo;pure.&rdquo;</p><pre>// Referentially transparent\nconst double = x =&gt; x * 2;\ndouble(5) // can always be replaced with 10\n\n// NOT referentially transparent\nconst now = () =&gt; Date.now(); // different result every call</pre><p><strong>Testing:</strong> referentially transparent functions need no mocks — just call with inputs and assert outputs.</p><p><strong>Memoisation:</strong> safe to cache — the same arguments always yield the same result.</p><pre>function memoize(fn) {\n  const cache = new Map();\n  return function(arg) {\n    if (!cache.has(arg)) cache.set(arg, fn(arg));\n    return cache.get(arg);\n  };\n}</pre><p>When a function is not referentially transparent, document the side effect explicitly and isolate it to a boundary layer.</p>"
+      },
+      {
+        "id": "principles_022",
+        "q": "Higher-order functions — how do map, filter, reduce replace imperative loops?",
+        "a": "<p>Higher-order functions (HOFs) take functions as arguments or return functions. They express <em>what</em> to do, not <em>how</em> to iterate.</p><table><tr><th>HOF</th><th>Purpose</th><th>Returns</th></tr><tr><td><code>map</code></td><td>Transform each element</td><td>New array, same length</td></tr><tr><td><code>filter</code></td><td>Keep elements matching predicate</td><td>New array, &le; length</td></tr><tr><td><code>reduce</code></td><td>Fold array into single value</td><td>Any type</td></tr><tr><td><code>find</code></td><td>First matching element</td><td>Element or undefined</td></tr><tr><td><code>every/some</code></td><td>Boolean check over array</td><td>Boolean</td></tr></table><pre>// Imperative\nconst result = [];\nfor (const user of users) {\n  if (user.active) result.push(user.name.toUpperCase());\n}\n\n// Declarative\nconst result = users\n  .filter(u =&gt; u.active)\n  .map(u =&gt; u.name.toUpperCase());</pre><p>HOFs compose cleanly, are immutable by design, and make intent explicit. Use <code>reduce</code> as the escape hatch for anything not covered by the others.</p>"
+      }
+    ]
+  },
+  {
+    "cat": "5. Clean Code Practices",
+    "items": [
+      {
+        "id": "principles_023",
+        "q": "Naming — what makes a good variable, function, or class name?",
+        "a": "<p>Names are the most-read part of code. A good name eliminates the need for a comment.</p><h4>Variables</h4><ul><li>Reveal intent: <code>daysSinceLastLogin</code> not <code>d</code></li><li>Avoid disinformation: <code>userList</code> should be a list; if it is a map, call it <code>userMap</code></li><li>Avoid noise words: <code>theUser</code>, <code>userObject</code>, <code>userData</code> add nothing</li></ul><h4>Functions</h4><ul><li>Verb + noun: <code>getUserById</code>, <code>sendWelcomeEmail</code>, <code>calculateTax</code></li><li>Boolean-returning: <code>isActive</code>, <code>hasPermission</code>, <code>canDelete</code></li><li>Avoid generic names: <code>process</code>, <code>handle</code>, <code>manage</code> say nothing</li></ul><h4>Classes</h4><ul><li>Noun: <code>UserRepository</code>, <code>OrderService</code>, <code>InvoicePdfGenerator</code></li><li>Avoid &ldquo;Manager&rdquo;, &ldquo;Processor&rdquo;, &ldquo;Helper&rdquo; — they usually indicate SRP violation</li></ul><p><strong>Rule:</strong> if you cannot name it well, you do not yet understand it well enough to code it.</p>"
+      },
+      {
+        "id": "principles_024",
+        "q": "Function size and the single-level-of-abstraction principle",
+        "a": "<p>A function should do one thing, at one level of abstraction. Mixing high-level orchestration with low-level detail makes functions hard to read and test.</p><h4>Mixed levels (bad)</h4><pre>async function checkout(cart) {\n  // high-level\n  const user = await getUser(cart.userId);\n  // low-level detail leaking in\n  const sql = 'SELECT * FROM inventory WHERE id = ?';\n  const [rows] = await db.query(sql, [cart.itemId]);\n  if (rows[0].stock &lt; cart.qty) throw new Error('Out of stock');\n  // back to high-level\n  await chargeCard(user.paymentMethod, cart.total);\n}</pre><h4>Single level (good)</h4><pre>async function checkout(cart) {\n  const user    = await getUser(cart.userId);\n  await assertSufficientStock(cart);   // hides SQL detail\n  await chargeCard(user, cart.total);  // hides payment detail\n  await createOrder(cart);\n}</pre><p><strong>Heuristics:</strong> functions over ~20 lines warrant scrutiny; functions over 50 lines almost always need splitting. Extract until each function reads like a sentence.</p>"
+      },
+      {
+        "id": "principles_025",
+        "q": "Comments — when are they useful and when are they a code smell?",
+        "a": "<p>Good comments explain <em>why</em>, not <em>what</em>. If the what is not clear from the code, rename or restructure first.</p><h4>Useful comments</h4><ul><li>Legal / licence headers</li><li>Explanation of a non-obvious algorithm or business rule</li><li><code>// Intentionally left empty — browser bug workaround for IE</code></li><li>Links to specs, tickets, or external documentation</li><li>TODO with context and ticket reference</li></ul><h4>Comment smells</h4><ul><li>Restating what the code says: <code>// increment i by 1</code></li><li>Commented-out code — delete it; git remembers</li><li>Misleading comments that no longer match the code</li><li>Long block comments that compensate for a confusing function name</li></ul><pre>// Bad: comment compensates for a bad name\n// Loop through users and check if they have admin role\nfor (const u of data) { if (u.r === 1) { ... } }\n\n// Good: code is self-explanatory\nfor (const user of users) {\n  if (user.isAdmin()) { ... }\n}</pre>"
+      },
+      {
+        "id": "principles_026",
+        "q": "Magic numbers and magic strings — why are they harmful and how do you eliminate them?",
+        "a": "<p>Magic numbers/strings are literal values embedded in code with no explanation of their meaning or origin. They make code hard to understand and risky to change.</p><h4>Bad</h4><pre>if (user.role === 2) { ... }          // what is 2?\nif (password.length &lt; 8) { ... }       // why 8?\nsetTimeout(flush, 86400000);           // what is 86400000?</pre><h4>Good — named constants</h4><pre>const Role = Object.freeze({ ADMIN: 1, EDITOR: 2, VIEWER: 3 });\nconst MIN_PASSWORD_LENGTH = 8;\nconst ONE_DAY_MS = 24 * 60 * 60 * 1000;\n\nif (user.role === Role.EDITOR) { ... }\nif (password.length &lt; MIN_PASSWORD_LENGTH) { ... }\nsetTimeout(flush, ONE_DAY_MS);</pre><p>Constants centralise the definition, make the intent clear, and mean a business rule change requires editing one place. Group related constants in enums or frozen objects for discoverability.</p>"
+      },
+      {
+        "id": "principles_027",
+        "q": "Error handling as a first-class concern — what does good error handling look like?",
+        "a": "<p>Error handling is part of the feature, not an afterthought. Errors fall into two categories:</p><ul><li><strong>Operational errors</strong> — expected failures (validation, network timeout, resource not found). Handle and recover or return meaningful responses.</li><li><strong>Programmer errors</strong> — bugs (null deref, type errors). Fail fast and loud; do not swallow.</li></ul><h4>Anti-patterns</h4><pre>// Swallowing errors\ntry { doSomething(); } catch (e) { /* nothing */ }\n\n// Returning null to signal failure\nfunction findUser(id) {\n  // ...returns null if not found — caller may forget to check\n}\n\n// Generic error messages\nthrow new Error('Something went wrong');</pre><h4>Good patterns</h4><pre>// Domain-specific error classes\nclass UserNotFoundError extends Error {\n  constructor(id) {\n    super('User not found: ' + id);\n    this.name = 'UserNotFoundError';\n    this.statusCode = 404;\n  }\n}\n\n// Propagate with context\ncatch (err) {\n  throw new DatabaseError('Failed to load user ' + id, { cause: err });\n}</pre><p>In async Node.js code: always <code>await</code> before catching, use global <code>unhandledRejection</code> as a safety net, and log with enough context to diagnose the problem without a debugger.</p>"
+      }
+    ]
+  },
+  {
+    "cat": "6. Code Quality & Maintainability",
+    "items": [
+      {
+        "id": "principles_028",
+        "q": "Technical debt — how do you categorise it and decide when to pay it down?",
+        "a": "<p>Technical debt is the implied cost of future rework caused by choosing a quick solution now instead of a better approach that would take longer. Not all debt is equal:</p><table><tr><th>Type</th><th>Deliberate?</th><th>Reckless?</th><th>Example</th></tr><tr><td>Prudent &amp; deliberate</td><td>Yes</td><td>No</td><td>&ldquo;Ship MVP now, refactor after launch&rdquo;</td></tr><tr><td>Reckless &amp; deliberate</td><td>Yes</td><td>Yes</td><td>&ldquo;No time for tests&rdquo;</td></tr><tr><td>Prudent &amp; inadvertent</td><td>No</td><td>No</td><td>Learning a better pattern after the fact</td></tr><tr><td>Reckless &amp; inadvertent</td><td>No</td><td>Yes</td><td>Not knowing what clean code is</td></tr></table><p><strong>When to pay it down:</strong></p><ul><li>Before adding a feature to the affected area</li><li>When it causes bugs repeatedly</li><li>When onboarding time for the module is unacceptably high</li><li>When test coverage is too low to refactor safely</li></ul>"
+      },
+      {
+        "id": "principles_029",
+        "q": "Boy Scout Rule — what does it mean for a codebase over time?",
+        "a": "<p>&ldquo;Always leave the code cleaner than you found it.&rdquo; — Robert C. Martin, adapted from the Boy Scout motto.</p><p>Applied to software: whenever you touch a file — to fix a bug, add a feature, or review — make one small improvement before leaving:</p><ul><li>Rename a confusing variable</li><li>Extract a long function into two named ones</li><li>Add a missing test for the function you just read</li><li>Remove dead code</li><li>Fix a broken comment</li></ul><p>The key word is <em>small</em>. Do not refactor the whole module on a bug-fix branch — that creates risky, hard-to-review PRs. One targeted improvement per visit compounds over time: a codebase touched by many developers following this rule steadily improves without dedicated refactoring sprints.</p><p><strong>Corollary:</strong> do not leave broken windows — a messy area signals that further mess is acceptable, and entropy accelerates.</p>"
+      },
+      {
+        "id": "principles_030",
+        "q": "Premature optimisation — why is it described as the root of all evil?",
+        "a": "<p>Donald Knuth: &ldquo;We should forget about small efficiencies, say about 97% of the time: premature optimisation is the root of all evil.&rdquo;</p><p>The problem is not optimisation itself — it is optimising <em>before measuring</em>. Premature optimisation:</p><ul><li>Adds complexity before there is a proven need</li><li>Optimises the wrong path (typically not the bottleneck)</li><li>Makes code harder to read and maintain for a speculative gain</li><li>Wastes time that could go to features or tests</li></ul><h4>The right process</h4><ol><li>Make it <strong>correct</strong></li><li>Make it <strong>clean</strong> (readable, testable)</li><li><strong>Measure</strong> — profile, identify real bottlenecks</li><li>Make it <strong>fast</strong> — only where measurement shows it matters</li></ol><p>Exceptions: algorithmic choices at design time (O(n&sup2;) vs O(n log n)) and known platform constraints (memory limits, latency SLAs) are legitimate upfront considerations.</p>"
+      },
+      {
+        "id": "principles_031",
+        "q": "Code review — what makes a review valuable rather than just a style check?",
+        "a": "<p>A valuable code review catches things automated tools cannot:</p><ul><li><strong>Logic errors</strong> — does the code do what the ticket says?</li><li><strong>Edge cases</strong> — null inputs, empty collections, concurrent calls</li><li><strong>Security</strong> — injection, auth bypasses, sensitive data in logs</li><li><strong>Design</strong> — does this fit the architecture? Does it introduce coupling?</li><li><strong>Testability</strong> — are the new code paths covered?</li><li><strong>Operability</strong> — is it observable? Will it be debuggable in production?</li></ul><p>What to leave to automated tools (not worth manual review time):</p><ul><li>Formatting (use Prettier)</li><li>Style (ESLint)</li><li>Test coverage thresholds (CI gate)</li></ul><p><strong>Review culture:</strong> comments should be about the code, not the author. Suggest, don&apos;t demand. Mark nitpicks as such. Approve when the change is safe and directionally correct — perfect is the enemy of shipped.</p>"
+      },
+      {
+        "id": "principles_032",
+        "q": "Defensive programming vs fail-fast — how do you choose between them?",
+        "a": "<p>These are complementary strategies applied at different system boundaries.</p><p><strong>Defensive programming</strong> — validate and handle unexpected inputs gracefully. Apply at <em>system boundaries</em>: public APIs, user input, external service responses.</p><pre>function createUser(data) {\n  if (!data.email) throw new UserValidationError('Email is required');\n  if (!isValidEmail(data.email)) throw new UserValidationError('Invalid email');\n  // proceed safely\n}</pre><p><strong>Fail-fast</strong> — assert preconditions and crash loudly on programmer errors. Apply at <em>internal boundaries</em>: private functions, internal module APIs.</p><pre>function processOrder(order) {\n  // This is a programmer error — caller should never pass null\n  if (!order) throw new Error('processOrder: order must not be null');\n}</pre><p><strong>Rule of thumb:</strong> be defensive toward the outside world; fail fast inside your own code. Swallowing errors internally hides bugs; panicking on external input is poor UX. Never silently ignore either type.</p>"
+      }
+    ]
+  }
+]
