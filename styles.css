@@ -521,6 +521,64 @@ h1 span { color: var(--accent); }
   white-space: pre;
   tab-size: 2;
 }
+
+/* ── Prism.js overrides ───────────────────────────────────────────── */
+/* pre: keep our box (bg, border, padding) — just strip Prism's defaults */
+.qa-ans-inner pre[class*="language-"] {
+  background: var(--code-bg) !important;
+  text-shadow: none !important;
+}
+/* code inside pre: transparent so the pre bg shows, strip inline-code styles */
+.qa-ans-inner pre > code[class*="language-"] {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  font-family: 'JetBrains Mono', monospace !important;
+  font-size: inherit !important;
+  line-height: inherit !important;
+  color: #ccc !important;
+  text-shadow: none !important;
+  white-space: pre !important;
+  display: block;
+}
+
+/* Tomorrow Night token palette (matches prism-tomorrow.min.css) */
+.token.comment,
+.token.prolog,
+.token.doctype,
+.token.cdata              { color: #708090; font-style: italic; }
+.token.punctuation        { color: #ccc; }
+.token.property,
+.token.tag,
+.token.constant,
+.token.symbol,
+.token.deleted            { color: #f92672; }
+.token.boolean,
+.token.number             { color: #f78c6c; }
+.token.selector,
+.token.attr-name,
+.token.string,
+.token.char,
+.token.builtin,
+.token.inserted           { color: #a8ff60; }
+.token.operator,
+.token.entity,
+.token.url,
+.language-css .token.string,
+.style .token.string,
+.token.variable           { color: #67cdcc; }
+.token.atrule,
+.token.attr-value,
+.token.function,
+.token.class-name         { color: #ffd700; }
+.token.keyword            { color: #cc99cd; }
+.token.regex,
+.token.important          { color: #fd971f; }
+.token.important,
+.token.bold               { font-weight: bold; }
+.token.italic             { font-style: italic; }
 .qa-ans-inner ul,
 .qa-ans-inner ol { padding-left: 20px; margin: 6px 0; }
 .qa-ans-inner li { margin: 3px 0; }

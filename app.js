@@ -6,6 +6,7 @@
     { id: 'nodejs',         label: 'Node.js',          icon: '⬡', file: 'questions/nodejs.json'         },
     { id: 'typescript',     label: 'TypeScript',        icon: '⟦⟧', file: 'questions/typescript.json'    },
     { id: 'nestjs',         label: 'NestJS',            icon: '⬡⬡', file: 'questions/nestjs.json'         },
+    { id: 'react',          label: 'React',             icon: '⚛',  file: 'questions/react.json'          },
     { id: 'postgresql',     label: 'PostgreSQL',        icon: '🐘', file: 'questions/postgres.json'       },
     { id: 'designPatterns', label: 'Design Patterns',  icon: '◈', file: 'questions/designPatterns.json'  },
     { id: 'algorithms',     label: 'Algorithms & DS',  icon: '⟨⟩', file: 'questions/algorithms.json'      },
@@ -209,9 +210,25 @@
         '<div class="qa-ans-inner">' + item.a + '</div>' +
       '</div>';
 
-    /* Accordion toggle — entire row except the read button */
+    /* Wrap <pre> blocks in <code class="language-*"> for Prism */
+    el.querySelectorAll('.qa-ans-inner pre').forEach(function (pre) {
+      if (pre.querySelector('code')) return; // already wrapped
+      var lang = detectLanguage(pre.textContent || '');
+      var code = document.createElement('code');
+      code.className = 'language-' + lang;
+      code.textContent = pre.textContent;
+      pre.innerHTML  = '';
+      pre.className  = 'language-' + lang;
+      pre.appendChild(code);
+    });
+
+    /* Accordion toggle — highlight lazily on first open */
     el.querySelector('.qa-q').addEventListener('click', function () {
       el.classList.toggle('open');
+      if (el.classList.contains('open') && !el.dataset.hl && window.Prism) {
+        Prism.highlightAllUnder(el);
+        el.dataset.hl = '1';
+      }
       updateOpenCount();
       updateProgress();
     });
@@ -229,6 +246,24 @@
     }
 
     return el;
+  }
+
+  /* ── Syntax highlight language detection ─────────── */
+  function detectLanguage(code) {
+    var t = code.trim();
+    // YAML — check early, distinct markers
+    if (/^(apiVersion:|kind:\s+\w|services:\s*$|  image:\s+\w)/m.test(t)) return 'yaml';
+    // SQL — must come before Docker/Bash: SQL's FROM keyword at line-start falsely triggers Docker's FROM pattern
+    if (/^\s*(SELECT\b|INSERT\s+INTO\b|UPDATE\s+\w|DELETE\s+FROM\b|CREATE\s+(TABLE|INDEX|UNIQUE|SEQUENCE|FUNCTION|TRIGGER|VIEW|OR\s+REPLACE)\b|ALTER\s+(TABLE|SEQUENCE|INDEX)\b|DROP\s+(TABLE|INDEX|SEQUENCE)\b|WITH\s+\w+\s+AS\s*\(|EXPLAIN(\s+ANALYZE)?\b|GRANT\b|REVOKE\b|BEGIN\b|COMMIT\b|ROLLBACK\b|TRUNCATE\b|VACUUM\b)/im.test(t)) return 'sql';
+    // Dockerfile
+    if (/^(FROM\s+\w|RUN\s|CMD\s[\["']|WORKDIR\s|COPY\s[\w.]+\s|ENV\s+[A-Z_]|EXPOSE\s+\d|ENTRYPOINT\s)/m.test(t)) return 'docker';
+    // Bash — CLI tool invocations
+    if (/^(#!\/bin\/(ba)?sh|npm\s|npx\s|node\s+\w|git\s+(clone|push|pull|add|commit|log)|docker\s+(run|build|push|compose)|kubectl\s|helm\s|terraform\s|aws\s)/m.test(t)) return 'bash';
+    // JSON
+    if (/^\s*[\[{]/.test(t) && /"[^"]+"\s*:/.test(t) && !/\b(const|let|var|function|class|import|export|interface)\b/.test(t)) return 'json';
+    // TypeScript — type annotations, decorators, generics
+    if (/(\binterface\s+\w+\s*[\{<]|\btype\s+\w+\s*=|:\s*(string|number|boolean|void|any|unknown|never)\b|\bimplements\s+\w|@(Injectable|Controller|Module|Component|Pipe|Guard|Get|Post|Put|Delete|Patch)\b|\bas\s+const\b|\bsatisfies\s)/.test(t)) return 'typescript';
+    return 'javascript';
   }
 
   function escapeHtml(str) {
