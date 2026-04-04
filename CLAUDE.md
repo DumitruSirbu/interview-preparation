@@ -8,10 +8,11 @@
 
 ## 1. Project Overview
 
-**Name:** `nodejs-interview` — Senior Developer Interview Prep Kit
+**Name:** `interview-preparation` — Senior Developer Interview Prep Kit
 **Purpose:** A self-contained static web app that loads Q&A data from per-topic JSON
 files and renders an interactive accordion UI with a collapsible sidebar. Covers
-Node.js, PostgreSQL, Design Patterns, and Algorithms & Data Structures.
+Node.js, TypeScript, NestJS, React, PostgreSQL, Design Patterns, Algorithms & DS,
+Code Principles, and Infrastructure.
 **Constraint:** No build step, no npm dependencies, no framework — pure HTML + CSS + JS
 that runs from any local HTTP server (e.g. `npx serve .`).
 
@@ -24,16 +25,22 @@ that runs from any local HTTP server (e.g. `npx serve .`).
 ## 2. File Structure
 
 ```
-nodejs-interview/
+interview-preparation/
 ├── index.html              # Shell — sidebar layout, zero inline CSS/JS/data
 ├── styles.css              # All styling — blue/amber palette, sidebar, responsive
 ├── app.js                  # All JS logic: fetches topic JSONs, routing, renders DOM
 ├── CLAUDE.md               # This file
+├── README.md               # Project overview and quick-start
 └── questions/
     ├── nodejs.json         # 14 categories, 59 questions
+    ├── typescript.json     # 6 categories,  26 questions
+    ├── nestjs.json         # 8 categories,  24 questions
+    ├── react.json          # 7 categories,  39 questions
     ├── postgres.json       # 6 categories,  39 questions
     ├── designPatterns.json # 4 categories,  28 questions
-    └── algorithms.json     # 9 categories,  41 questions
+    ├── algorithms.json     # 9 categories,  41 questions
+    ├── principles.json     # 6 categories,  32 questions
+    └── infra.json          # 6 categories,  32 questions
 ```
 
 ### Why per-topic files?
@@ -72,12 +79,17 @@ IDs are sequential per file and were generated once by `/tmp/add_ids.js`.
 When adding new questions, continue the sequence (check the last `id` in the file and increment).
 
 Prefixes per file:
-| File | Prefix |
-|---|---|
-| `nodejs.json` | `nodejs` |
-| `postgres.json` | `pg` |
-| `designPatterns.json` | `dp` |
-| `algorithms.json` | `algo` |
+| File | Prefix | Last ID |
+|---|---|---|
+| `nodejs.json` | `nodejs` | `nodejs_059` |
+| `typescript.json` | `ts` | `ts_026` |
+| `nestjs.json` | `nest` | `nest_024` |
+| `react.json` | `react` | `react_039` |
+| `postgres.json` | `pg` | `pg_039` |
+| `designPatterns.json` | `dp` | `dp_028` |
+| `algorithms.json` | `algo` | `algo_041` |
+| `principles.json` | `principles` | `principles_032` |
+| `infra.json` | `infra` | `infra_032` |
 
 ### Rules for answer HTML (`a` field)
 - Use only inline HTML: `<ul>`, `<ol>`, `<li>`, `<pre>`, `<code>`, `<strong>`,
@@ -92,7 +104,7 @@ Prefixes per file:
 
 ---
 
-## 4. Current Content — 33 Categories, 167 Questions
+## 4. Current Content — 66 Categories, 320 Questions
 
 ### Node.js (`questions/nodejs.json`) — 14 categories, 59 questions
 | Category | Q |
@@ -111,6 +123,39 @@ Prefixes per file:
 | Node.js Internals & Advanced | 3 |
 | Microservices & Real-World Scenarios | 4 |
 | Node.js Ecosystem & Tooling | 3 |
+
+### TypeScript (`questions/typescript.json`) — 6 categories, 26 questions
+| Category | Q |
+|---|---|
+| Type System Fundamentals | 6 |
+| Generics | 5 |
+| Type Narrowing & Guards | 4 |
+| Decorators & Metadata | 3 |
+| Advanced Patterns | 4 |
+| Configuration & Tooling | 4 |
+
+### NestJS (`questions/nestjs.json`) — 8 categories, 24 questions
+| Category | Q |
+|---|---|
+| Core Concepts & Architecture | 4 |
+| Controllers | 3 |
+| Services & Providers | 2 |
+| Guards | 3 |
+| Pipes & Validation | 3 |
+| Interceptors & Exception Filters | 2 |
+| Database with TypeORM | 3 |
+| Advanced Features | 4 |
+
+### React (`questions/react.json`) — 7 categories, 39 questions
+| Category | Q |
+|---|---|
+| Core Concepts & JSX | 6 |
+| Hooks | 9 |
+| Component Patterns | 5 |
+| State Management | 5 |
+| Performance Optimization | 5 |
+| React Ecosystem | 5 |
+| Testing React | 4 |
 
 ### PostgreSQL (`questions/postgres.json`) — 6 categories, 39 questions
 | Category | Q |
@@ -143,12 +188,40 @@ Prefixes per file:
 | Dynamic Programming | 5 |
 | Hash Tables & Sets | 3 |
 
-**Total: 33 categories, 167 questions across 4 topics.**
+### Code Principles (`questions/principles.json`) — 6 categories, 32 questions
+| Category | Q |
+|---|---|
+| SOLID Principles | 6 |
+| DRY, KISS, YAGNI & Core Heuristics | 6 |
+| Object-Oriented Principles | 5 |
+| Functional Programming Principles | 5 |
+| Clean Code Practices | 5 |
+| Code Quality & Maintainability | 5 |
+
+### Infrastructure (`questions/infra.json`) — 6 categories, 32 questions
+| Category | Q |
+|---|---|
+| Docker & Containerisation | 6 |
+| Kubernetes | 7 |
+| CI/CD Pipelines | 5 |
+| AWS Core Services | 6 |
+| Infrastructure as Code | 4 |
+| Monitoring & Observability | 4 |
+
+**Total: 66 categories, 320 questions across 9 topics.**
+
+### Answer quality standard (established with React topic)
+All answers follow a consistent rich-HTML pattern:
+- Opening `<p>` with a clear conceptual explanation
+- `<h4>` subsections (e.g. "How it works", "When to use", "Common pitfalls")
+- `<pre>` code blocks showing real patterns, good vs bad examples
+- `<table>` comparison tables for options/tradeoffs
+- Decision guides ("When to use X vs Y")
+- Mental models and gotchas
 
 ### Notable gaps / areas to expand
-- Node.js thin categories (≤3 Q): Security, Testing, Performance, TypeScript, Internals, Ecosystem
-- Algorithms thin categories (≤3 Q): Sorting & Searching, Hash Tables & Sets
-- Missing topics: Redis, System Design, Kubernetes
+- New topic: **Redis** — data structures, persistence, pub/sub, cluster, eviction
+- New topic: **System Design** — rate limiter, URL shortener, chat system
 
 ---
 
@@ -277,10 +350,15 @@ body.mobile-sidebar-open .sidebar-overlay { opacity: 1; pointer-events: auto; }
 ### TOPICS registry
 ```javascript
 var TOPICS = [
-  { id: 'nodejs',         label: 'Node.js',         icon: '⬡',  file: 'questions/nodejs.json'        },
-  { id: 'postgresql',     label: 'PostgreSQL',       icon: '🐘', file: 'questions/postgres.json'      },
-  { id: 'designPatterns', label: 'Design Patterns',  icon: '◈',  file: 'questions/designPatterns.json' },
-  { id: 'algorithms',     label: 'Algorithms & DS',  icon: '⟨⟩', file: 'questions/algorithms.json'    }
+  { id: 'nodejs',         label: 'Node.js',          icon: '⬡',   file: 'questions/nodejs.json'         },
+  { id: 'typescript',     label: 'TypeScript',        icon: '⟦⟧',  file: 'questions/typescript.json'     },
+  { id: 'nestjs',         label: 'NestJS',            icon: '⬡⬡',  file: 'questions/nestjs.json'          },
+  { id: 'react',          label: 'React',             icon: '⚛',   file: 'questions/react.json'           },
+  { id: 'postgresql',     label: 'PostgreSQL',        icon: '🐘',  file: 'questions/postgres.json'        },
+  { id: 'designPatterns', label: 'Design Patterns',   icon: '◈',   file: 'questions/designPatterns.json'  },
+  { id: 'algorithms',     label: 'Algorithms & DS',   icon: '⟨⟩',  file: 'questions/algorithms.json'      },
+  { id: 'principles',     label: 'Code Principles',   icon: '◎',   file: 'questions/principles.json'      },
+  { id: 'infra',          label: 'Infrastructure',    icon: '⬢',   file: 'questions/infra.json'           }
 ];
 ```
 Adding a new topic = one object here + one JSON file. No other changes needed.
@@ -423,11 +501,10 @@ That's it — sidebar, routing, and counting update automatically.
 ## 10. Suggested Next Tasks
 
 ### Content
-- [ ] Expand thin Node.js categories to 8–10 Q each: Security, Testing, Performance,
-      TypeScript, Streams, Internals, Ecosystem
 - [ ] New topic: **Redis** — data structures, persistence, pub/sub, cluster, eviction
 - [ ] New topic: **System Design** — rate limiter, URL shortener, chat system
-- [ ] New topic: **Node.js + Kubernetes** — health checks, graceful shutdown, HPA
+- [ ] Expand thin Node.js categories (≤3 Q): Security, Testing, Performance, TypeScript, Internals, Ecosystem
+- [ ] Expand thin Algorithms categories: Sorting & Searching, Hash Tables & Sets
 
 ### Features
 - [ ] **Per-category read progress bars** — show read/total count per category using localStorage data
@@ -461,7 +538,7 @@ python3 -m http.server 3000
 # Count all questions across all topics
 node -e "
 const fs = require('fs');
-const files = ['nodejs','postgres','designPatterns','algorithms'];
+const files = ['nodejs','typescript','nestjs','react','postgres','designPatterns','algorithms','principles','infra'];
 let totalQ = 0, totalC = 0;
 files.forEach(f => {
   const d = JSON.parse(fs.readFileSync('questions/' + f + '.json'));
@@ -495,3 +572,8 @@ console.log('TOTAL: ' + totalC + ' categories, ' + totalQ + ' questions');
     read state persisted in `localStorage['interviewKit_read']`; `#readQ` counter in controls bar;
     fixed invisible button bug (border color was same as background)
 14. Update CLAUDE.md → this file (2026-03-28)
+15. Add 5 new topics — TypeScript (6 cats, 26 Q), NestJS (8 cats, 24 Q), React (7 cats, 39 Q),
+    Code Principles (6 cats, 32 Q), Infrastructure (6 cats, 32 Q); updated TOPICS registry in app.js;
+    React, TypeScript, NestJS, Principles answers use enhanced rich-HTML format with code examples,
+    comparison tables, decision guides, and common pitfalls
+16. Update CLAUDE.md + README → reflect 9 topics, 66 categories, 320 questions (2026-04-04)
