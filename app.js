@@ -11,7 +11,11 @@
     { id: 'designPatterns', label: 'Design Patterns',  icon: '◈', file: 'questions/designPatterns.json'  },
     { id: 'algorithms',     label: 'Algorithms & DS',  icon: '⟨⟩', file: 'questions/algorithms.json'      },
     { id: 'principles',     label: 'Code Principles',  icon: '◎',  file: 'questions/principles.json'      },
-    { id: 'infra',          label: 'Infrastructure',   icon: '⬢',  file: 'questions/infra.json'           }
+    { id: 'infra',          label: 'Infrastructure',   icon: '⬢',  file: 'questions/infra.json'           },
+    { id: 'awsServerless',  label: 'AWS Serverless',   icon: '⚡',  file: 'questions/awsServerless.json'   },
+    { id: 'llm',            label: 'LLM & AI',          icon: '🤖',  file: 'questions/llm.json'             },
+    { id: 'eventMessaging', label: 'Event Messaging',   icon: '⇄',  file: 'questions/eventMessaging.json'  },
+    { id: 'redis',          label: 'Redis',             icon: '◉',  file: 'questions/redis.json'           }
   ];
 
   var grouped = {};   // { topicId: [ category, … ] }
